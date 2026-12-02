@@ -305,6 +305,25 @@ fun SettingsScreen(
 
                     SettingsInsetDivider()
 
+                    // 服务地址：仅自部署网关 / 中转站类提供商显示
+                    if (state.requiresBaseUrl) {
+                        BaseUrlRow(
+                            baseUrl = state.baseUrl,
+                            isDirty = state.baseUrlDirty,
+                            isSaved = state.baseUrl.isNotBlank(),
+                            error = state.baseUrlError,
+                            hint = currentProvider?.baseUrlHint(state.language)?.ifBlank { null }
+                                ?: s.settingsBaseUrlHint,
+                            onValueChange = viewModel::updateBaseUrl,
+                            onSave = {
+                                focusManager.clearFocus()
+                                viewModel.saveBaseUrl()
+                            }
+                        )
+
+                        SettingsInsetDivider()
+                    }
+
                     // Inline API Key Editor
                     ApiKeyRow(
                         apiKey = state.apiKey,
@@ -840,6 +859,143 @@ private fun ApiKeyRow(
             text = hint,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun BaseUrlRow(
+    baseUrl: String,
+    isDirty: Boolean,
+    isSaved: Boolean,
+    error: String?,
+    hint: String,
+    onValueChange: (String) -> Unit,
+    onSave: () -> Unit
+) {
+    val s = LocalStrings.current
+    val studioColors = MaterialTheme.studioColors
+    var isFocused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            error != null -> studioColors.warning
+            isFocused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+            else -> studioColors.hairline
+        },
+        animationSpec = tween(180),
+        label = "baseUrlBorder"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = s.settingsBaseUrlLabel,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            when {
+                isDirty -> {
+                    Surface(
+                        onClick = onSave,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = s.commonConfirm,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                }
+
+                isSaved -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = studioColors.success,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = s.settingsApiKeySaved,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = studioColors.success
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                if (baseUrl.isEmpty()) {
+                    Text(
+                        text = s.settingsBaseUrlPlaceholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = baseUrl,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onSave() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isFocused = it.isFocused }
+                )
+            }
+        }
+
+        Text(
+            text = error ?: hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (error != null) studioColors.warning else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

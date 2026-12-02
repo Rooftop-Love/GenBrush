@@ -29,6 +29,7 @@ object PreferenceKeys {
     const val DEFAULT_PROVIDER_ID = "dashscope"
 
     fun apiKeyKey(providerId: String) = "api_key_$providerId"
+    fun baseUrlKey(providerId: String) = "base_url_$providerId"
     fun defaultModelKey(providerId: String) = "default_model_$providerId"
     fun defaultSizeKey(providerId: String) = "default_size_$providerId"
     fun disabledGenModelsKey(providerId: String) = "disabled_gen_models_$providerId"
@@ -39,6 +40,7 @@ object PreferenceKeys {
 
     private val SCOPED_PREFIXES = listOf(
         "api_key_",
+        "base_url_",
         "default_model_",
         "default_size_",
         "disabled_gen_models_",

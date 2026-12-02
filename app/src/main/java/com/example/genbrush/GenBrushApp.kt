@@ -17,6 +17,8 @@ import com.example.genbrush.data.provider.agnes.AgnesApi
 import com.example.genbrush.data.provider.agnes.AgnesProvider
 import com.example.genbrush.data.provider.dashscope.DashScopeApi
 import com.example.genbrush.data.provider.dashscope.DashScopeProvider
+import com.example.genbrush.data.provider.sub2api.Sub2ApiApi
+import com.example.genbrush.data.provider.sub2api.Sub2ApiProvider
 import com.example.genbrush.data.repository.GenerationRepository
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,7 +92,8 @@ class GenBrushApp : Application() {
         providerRegistry = ProviderRegistry(
             listOf(
                 DashScopeProvider(DashScopeApi(okHttpClient, gson)),
-                AgnesProvider(AgnesApi(okHttpClient, gson))
+                AgnesProvider(AgnesApi(okHttpClient, gson)),
+                Sub2ApiProvider(Sub2ApiApi(okHttpClient, gson))
             )
         )
 

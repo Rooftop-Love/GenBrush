@@ -24,11 +24,21 @@ data class ProviderDefinition(
     val apiKeyHintZh: String = "",
     val apiKeyHintEn: String = "",
     /** 是否提供 OpenAI 兼容的 GET /models，决定设置页是否显示「从上游获取模型」按钮 */
-    val supportsModelListing: Boolean = false
+    val supportsModelListing: Boolean = false,
+    /**
+     * 是否需要用户填写服务地址（自部署网关 / 中转站类提供商）。
+     * 为 true 时设置页在 API Key 上方显示 Base URL 输入框，缺失则拒绝发起生成。
+     */
+    val requiresBaseUrl: Boolean = false,
+    /** Base URL 输入框下方的提示文案（中/英） */
+    val baseUrlHintZh: String = "",
+    val baseUrlHintEn: String = ""
 ) {
     fun displayName(language: String): String = localize(language, nameZh, nameEn)
 
     fun apiKeyHint(language: String): String = localize(language, apiKeyHintZh, apiKeyHintEn)
+
+    fun baseUrlHint(language: String): String = localize(language, baseUrlHintZh, baseUrlHintEn)
 
     private fun localize(language: String, zh: String, en: String): String = when {
         language == LANGUAGE_ZH -> zh

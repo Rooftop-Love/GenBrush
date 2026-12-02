@@ -65,13 +65,15 @@ class GenerationCoreTest {
 
     private class FakePrefs(
         override var providerId: String,
-        var key: String
+        var key: String,
+        var url: String = ""
     ) : GenerationPreferences {
         val queriedIds = mutableListOf<String>()
         override fun apiKey(providerId: String): String {
             queriedIds += providerId
             return key
         }
+        override fun baseUrl(providerId: String): String = url
     }
 
     private class FakeStorage : GenerationStorage {
@@ -109,24 +111,27 @@ class GenerationCoreTest {
         val log: FakeLog
     )
 
-    private fun definition(id: String, supportsEdit: Boolean = true) = ProviderDefinition(
-        id = id,
-        nameZh = id,
-        nameEn = id,
-        defaultModel = "model-$id",
-        presetGenerationModels = listOf("model-$id"),
-        presetEditModels = listOf("model-$id"),
-        supportsImageEdit = supportsEdit
-    )
+    private fun definition(id: String, supportsEdit: Boolean = true, requiresBaseUrl: Boolean = false) =
+        ProviderDefinition(
+            id = id,
+            nameZh = id,
+            nameEn = id,
+            defaultModel = "model-$id",
+            presetGenerationModels = listOf("model-$id"),
+            presetEditModels = listOf("model-$id"),
+            supportsImageEdit = supportsEdit,
+            requiresBaseUrl = requiresBaseUrl
+        )
 
     private fun harness(
         vararg providers: FakeProvider,
         apiKey: String = "sk-test",
         providerId: String = "dashscope",
+        baseUrl: String = "",
         storage: FakeStorage = FakeStorage(),
         log: FakeLog = FakeLog()
     ): Harness {
-        val prefs = FakePrefs(providerId, apiKey)
+        val prefs = FakePrefs(providerId, apiKey, baseUrl)
         val core = GenerationCore(
             registry = ProviderRegistry(providers.toList()),
             prefs = prefs,
@@ -300,6 +305,55 @@ class GenerationCoreTest {
         assertEquals("image_edit", h.storage.lastEntry?.type)
         assertEquals("", h.storage.lastEntry?.negativePrompt)
         assertTrue(h.log.infos.first().contains("imageScheme=content"))
+    }
+
+    @Test
+    fun `需要服务地址的提供商在地址缺失时失败且不调用 provider`() {
+        val provider = FakeProvider(definition("sub2api", requiresBaseUrl = true))
+        val h = harness(provider, providerId = "sub2api", baseUrl = "  ")
+
+        val result = runBlocking { h.core.textToImage(textRequest()) }
+
+        assertTrue(result.isFailure)
+        assertEquals(GenerationCore.ERROR_MISSING_BASE_URL, result.exceptionOrNull()?.message)
+        assertEquals(0, provider.textCalls)
+        assertEquals(0, h.storage.urlCalls + h.storage.bytesCalls)
+    }
+
+    @Test
+    fun `需要服务地址的提供商在图编辑地址缺失时不读取原图`() {
+        val provider = FakeProvider(definition("sub2api", requiresBaseUrl = true))
+        val h = harness(provider, providerId = "sub2api", baseUrl = "")
+        var encoded = false
+
+        val result = runBlocking {
+            h.core.imageEdit("cat", "m", "1024*1024", "content") {
+                encoded = true
+                "data:image/jpeg;base64,AAA"
+            }
+        }
+
+        assertTrue(result.isFailure)
+        assertEquals(GenerationCore.ERROR_MISSING_BASE_URL, result.exceptionOrNull()?.message)
+        assertFalse(encoded)
+        assertEquals(0, provider.editCalls)
+    }
+
+    @Test
+    fun `服务地址随凭据传给 provider 且不需要地址的提供商收到空串`() {
+        val relay = FakeProvider(definition("sub2api", requiresBaseUrl = true))
+        val fixed = FakeProvider(definition("dashscope"))
+        val relayHarness = harness(relay, providerId = "sub2api", baseUrl = "https://relay.example.com/v1")
+        val fixedHarness = harness(fixed, providerId = "dashscope")
+
+        runBlocking { relayHarness.core.textToImage(textRequest()) }
+        runBlocking { fixedHarness.core.textToImage(textRequest()) }
+
+        assertEquals(1, relay.textCalls)
+        assertEquals("https://relay.example.com/v1", relay.lastCredentials?.baseUrl)
+        assertEquals("sk-test", relay.lastCredentials?.apiKey)
+        assertEquals(1, fixed.textCalls)
+        assertEquals("", fixed.lastCredentials?.baseUrl)
     }
 
     @Test

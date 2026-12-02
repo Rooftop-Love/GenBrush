@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- 默认禁止明文 HTTP：两家已注册提供商（DashScope / Agnes AI）均使用 HTTPS。
+    <!-- 默认禁止明文 HTTP：已注册提供商（DashScope / Agnes AI / Sub2API 中转）均要求 HTTPS。
+         Sub2API 等自部署网关的 Base URL 由用户填写，设置页会拒绝 http:// 地址并提示改用 HTTPS。
          将来接入局域网本地端点类提供商（如 ComfyUI）时，请另加 domain-config 白名单，
          只对特定域名或 IP 放行 cleartextTrafficPermitted，不要重新打开 base-config。 -->
     <base-config cleartextTrafficPermitted="false">

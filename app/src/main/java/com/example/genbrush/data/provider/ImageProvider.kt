@@ -59,8 +59,15 @@ interface ImageProvider {
         Result.success(emptyList())
 }
 
-/** 调用提供商 API 所需的凭据。以后接入需要 baseUrl 等配置的提供商时在此扩展。 */
-data class ProviderCredentials(val apiKey: String)
+/**
+ * 调用提供商 API 所需的凭据与端点信息。
+ * [baseUrl] 仅对 [ProviderDefinition.requiresBaseUrl] 为 true 的提供商有意义（自部署网关 / 中转站），
+ * 固定端点的提供商忽略该字段。
+ */
+data class ProviderCredentials(
+    val apiKey: String,
+    val baseUrl: String = ""
+)
 
 /**
  * 提供商 API 返回的结构化异常基类。

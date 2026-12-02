@@ -107,7 +107,7 @@ app/src/main/java/com/example/genbrush/
     └── theme/                       # Color / Theme / Type / Shape
 ```
 
-资源：`res/xml/` 下含 `network_security_config.xml`、`file_provider_paths.xml`、`backup_rules.xml`、`data_extraction_rules.xml`；测试位于 `app/src/test/`（9 个 JVM 测试类 / 65 个用例）与 `app/src/androidTest/`（模板）。Room schema 基线位于 `app/schemas/`。
+资源：`res/xml/` 下含 `network_security_config.xml`、`file_provider_paths.xml`、`backup_rules.xml`、`data_extraction_rules.xml`；测试位于 `app/src/test/`（11 个 JVM 测试类 / 83 个用例）与 `app/src/androidTest/`（模板）。Room schema 基线位于 `app/schemas/`。
 
 ## 4. 模块职责
 
@@ -115,7 +115,7 @@ app/src/main/java/com/example/genbrush/
 
 | 文件 | 职责 |
 |---|---|
-| `GenBrushApp.kt` | 初始化 `AppLogStore`、`PreferencesManager`；构建单一 `OkHttpClient`（60s 连接 / 300s 读写 / 360s 调用超时，挂载 `NetworkLoggingInterceptor`，DEBUG 另加 BODY 日志并脱敏 `Authorization`、`X-API-Key`）；构造 `ProviderRegistry(DashScopeProvider, AgnesProvider)` 与 `GenerationRepository`；配置 Coil `SingletonImageLoader`（内存 25% / 磁盘 2%）；以 `language` / `themeMode` / `dynamicColor` `StateFlow` 驱动全局语言与外观切换 |
+| `GenBrushApp.kt` | 初始化 `AppLogStore`、`PreferencesManager`；构建单一 `OkHttpClient`（60s 连接 / 300s 读写 / 360s 调用超时，挂载 `NetworkLoggingInterceptor`，DEBUG 另加 BODY 日志并脱敏 `Authorization`、`X-API-Key`）；构造 `ProviderRegistry(DashScopeProvider, AgnesProvider, Sub2ApiProvider)` 与 `GenerationRepository`；配置 Coil `SingletonImageLoader`（内存 25% / 磁盘 2%）；以 `language` / `themeMode` / `dynamicColor` `StateFlow` 驱动全局语言与外观切换 |
 | `MainActivity.kt` | `ComponentActivity` + edge-to-edge（随主题同步系统栏外观），从 `application` 取依赖，在 `GenBrushTheme` 中挂载 `AppNavigation` |
 | `AppNavigation.kt` / `Screen.kt` | 四个底部 Tab 路由 + `settings/models` 模型管理路由 + `gallery/image/{imageId}` 详情；通过 `viewModel(factory = ...)` 创建各 ViewModel；协调「同款生成」与「编辑此图」参数回传 |
 
@@ -123,18 +123,20 @@ app/src/main/java/com/example/genbrush/
 
 | 文件 | 职责 |
 |---|---|
-| `ImageProvider.kt` | `generateTextToImage` / `generateImageEdit` / `supportedSizes` / 可选 `fetchModels(credentials): Result<List<String>>`（仅设置页手动刷新时调用）；定义 `ProviderImage`、`ProviderCredentials`、`ProviderException`（含 `isContentSafety`） |
-| `ProviderDefinition.kt` | id、中英显示名、预设生成/编辑模型（清单种子）、默认模型、`supportsImageEdit`、`supportsModelListing`、API Key 提示、`SizeOption(value = "宽*高", label)`；`isImageModelId()` 过滤上游返回的图像模型 |
-| `OpenAIModelListApi.kt` | 两家共用的 OpenAI 兼容 `GET /models` 请求与解析，含 `ModelListException`；DashScope 用 `compatible-mode/v1/models`，Agnes 用 `v1/models` |
+| `ImageProvider.kt` | `generateTextToImage` / `generateImageEdit` / `supportedSizes` / 可选 `fetchModels(credentials): Result<List<String>>`（仅设置页手动刷新时调用）；定义 `ProviderImage`、`ProviderCredentials(apiKey, baseUrl)`、`ProviderException`（含 `isContentSafety`） |
+| `BaseUrlRules.kt` | 用户填写 Base URL 的纯 Kotlin 规则：`normalize` 去空白 / 末尾斜杠并剥掉误粘贴的端点后缀（`/images/generations`、`/models` 等）；`validate` 只放行带主机名的 `https://`，明文 `http://` 返回 `CLEARTEXT` |
+| `ProviderDefinition.kt` | id、中英显示名、预设生成/编辑模型（清单种子）、默认模型、`supportsImageEdit`、`supportsModelListing`、API Key 提示、`requiresBaseUrl` + Base URL 提示（自部署网关 / 中转站）、`SizeOption(value = "宽*高", label)`；`isImageModelId()` 过滤上游返回的图像模型 |
+| `OpenAIModelListApi.kt` | 三家共用的 OpenAI 兼容 `GET /models` 请求与解析，含 `ModelListException`；DashScope 用 `compatible-mode/v1/models`，Agnes 用 `v1/models`，Sub2API 用用户配置的 `<base>/models` |
 | `ProviderRegistry.kt` | 保存注册列表，`resolve(id)` 在未知 id 时回退到第一个注册项 |
 | `dashscope/` | `DashScopeProvider` 判断 `isWanModel` 走异步任务，否则走同步多模态接口；`DashScopeApi` 负责三个端点与轮询（5s × 120 次）；`DashScopeDefinition` 维护模型族谓词与各系列尺寸表；`ApiModels` 为 Gson DTO |
 | `agnes/` | `AgnesProvider` 用同一 `GenerationRequest` 处理文生图与图编辑；`AgnesApi` 调用 `POST https://apihub.agnes-ai.com/v1/images/generations`；`AgnesDefinition.apiSizeParams` 把内部 `W*H` 反查为 2.5/2.1 的档位值 + ratio，2.0 及未知模型用精确 `WxH` |
+| `sub2api/` | `Sub2ApiProvider` 面向 **用户配置 Base URL** 的 OpenAI Images API（`requiresBaseUrl = true`）：文生图走 JSON `POST <base>/images/generations`，图生图走 `multipart/form-data` `POST <base>/images/edits`（与官方一致，`image` 为文件字段），可选参数缺省不下发；`Sub2ApiDefinition.apiSize` 把 `W*H` 转为 `WxH`，`gpt-image-2`+ 提供扩展尺寸档，`endpoint()` 负责拼接；响应优先 `b64_json`、其次 `url`；`Sub2ApiException` 额外携带 `httpCode` |
 
 ### 4.3 Repository 层
 
 生成入口拆成两层，编排分支可在 JVM 单测中直接覆盖：
 
-- `GenerationCore`（纯 Kotlin，无 Android 依赖）：解析当前 provider → 读取该 provider 的 API Key → 校验非空 → 调用 provider → 按 `ProviderImage.Remote`（下载 URL）或 `Raw`（写字节）落盘 → 写 start / success / failed 日志。透传 `CancellationException`，其余异常包装为 `Result.failure`。依赖经 `GenerationPreferences` / `GenerationStorage` / `GenerationLogSink` 三个接口注入。
+- `GenerationCore`（纯 Kotlin，无 Android 依赖）：解析当前 provider → 组装凭据（`requiresBaseUrl` 的 provider 在地址缺失时直接失败，不触碰网络、不读取原图）→ 校验 Key 非空 → 调用 provider → 按 `ProviderImage.Remote`（下载 URL）或 `Raw`（写字节）落盘 → 写 start / success / failed 日志。透传 `CancellationException`，其余异常包装为 `Result.failure`。依赖经 `GenerationPreferences`（`apiKey` / `baseUrl`）/ `GenerationStorage` / `GenerationLogSink` 三个接口注入。
 - `GenerationRepository`：把 `PreferencesManager`、`ImageStore`、`AppLogStore` 适配成上述接口，并负责 `generateImageEdit` 中把输入图片降采样至 2048px、JPEG 85% 压缩后编码为 `data:image/jpeg;base64,...`（以 suspend lambda 延迟执行，校验不通过就不解码）。编辑路径 `negativePrompt` 固定为空。
 - 另提供相册查询、本地路径、删除、收藏等薄封装。
 
@@ -170,27 +172,28 @@ app/src/main/java/com/example/genbrush/
 | `ImageEntry` | `ImageStore.kt` | UI / Repository 间 DTO：`id / fileName / prompt / model / timestamp / type / size / negativePrompt / isFavorite / seed`，`type` 为 `text_to_image` 或 `image_edit` |
 | `ImageEntity` | `db/ImageEntity.kt` | Room 实体，与 `ImageEntry` 一一对应，互转扩展函数集中在 `ImageStore.kt` |
 | `ProviderImage` | `ImageProvider.kt` | `Remote(url)` 或 `Raw(bytes)`；`Raw` 自定义了按内容比较的 `equals` / `hashCode` |
-| `ProviderException` | `ImageProvider.kt` | 携带 `code`、`message`、`isContentSafety`；`DashScopeException` / `AgnesException` 继承它 |
+| `ProviderException` | `ImageProvider.kt` | 携带 `code`、`message`、`isContentSafety`；`DashScopeException` / `AgnesException` / `Sub2ApiException` 继承它 |
 | `SizeOption` | `ProviderDefinition.kt` | `value = "宽*高"`、`label` 为展示文案；各 provider 通过 `supportedSizes(model)` 返回 |
 | `ModelCatalog` / `CatalogModel` | `ModelCatalog.kt` | 每个提供商的持久化模型清单；条目含 id、`BUILTIN`/`REMOTE`/`CUSTOM` 来源、生成/编辑能力与两组独立开关，`lastRefreshedAt` 记录最近一次上游刷新 |
 | `ModelSeed` / `ModelCatalogRules` | `ModelCatalog.kt` | 由 `ProviderDefinition` 派生的内置种子；清单播种、旧配置迁移、上游合并、开关与可见列表的纯函数规则 |
 | `SaveResult` | `GalleryViewModel.kt` | `Success` / `Error(message)` 一次性事件 |
 
-## 6. 两个提供商对照
+## 6. 三个提供商对照
 
-| 维度 | DashScope（`dashscope`） | Agnes AI（`agnes`） |
-|---|---|---|
-| 端点 | `dashscope.aliyuncs.com` 同步 `multimodal-generation/generation`、异步 `image-generation/generation`、任务查询 `/api/v1/tasks` | `https://apihub.agnes-ai.com/v1/images/generations` |
-| 预设模型 | qwen-image-3.0-pro、qwen-image-2.0 系列、qwen-image-max/plus、wan2.7-image(-pro) | agnes-image-2.5-flash / 2.1-flash / 2.0-flash |
-| 调用方式 | qwen 系列同步；`wan` 前缀走异步提交 + 轮询 | 文生图与图编辑共用同一个 POST |
-| 尺寸传参 | 按模型族的固定 `W*H` 档位 | 2.5/2.1 用档位值（1K/2K/4K）+ ratio；2.0 用精确 `WxH` |
-| 图像编辑 | 同步接口内联图片内容项；wan 系列走异步任务 | `extra_body.image` 传 Data URI 数组，`response_format` 必须置于 `extra_body` 内 |
-| 反向提示词 | 文生图支持（`negative_prompt`）；编辑路径为空 | 不支持，请求中忽略 |
-| 默认模型 | `qwen-image-2.0-pro` | `agnes-image-2.5-flash` |
-| 模型列表端点 | `GET /compatible-mode/v1/models` | `GET /v1/models` |
-| 图像模型过滤 | `qwen-image*` / `wan*image*` | `agnes-image-*` |
+| 维度 | DashScope（`dashscope`） | Agnes AI（`agnes`） | Sub2API 中转（`sub2api`） |
+|---|---|---|---|
+| 端点 | `dashscope.aliyuncs.com` 同步 `multimodal-generation/generation`、异步 `image-generation/generation`、任务查询 `/api/v1/tasks` | `https://apihub.agnes-ai.com/v1/images/generations` | 用户填写的 Base URL（`base_url_sub2api`，仅 HTTPS）：`<base>/images/generations`、`<base>/images/edits` |
+| 预设模型 | qwen-image-3.0-pro、qwen-image-2.0 系列、qwen-image-max/plus、wan2.7-image(-pro) | agnes-image-2.5-flash / 2.1-flash / 2.0-flash | gpt-image-2、gpt-image-1.5、gpt-image-2.5-flare / sunburst（均支持文生图与图编辑） |
+| 调用方式 | qwen 系列同步；`wan` 前缀走异步提交 + 轮询 | 文生图与图编辑共用同一个 POST | 文生图 JSON；图生图 `multipart/form-data`（`image` 文件字段） |
+| 尺寸传参 | 按模型族的固定 `W*H` 档位 | 2.5/2.1 用档位值（1K/2K/4K）+ ratio；2.0 用精确 `WxH` | 精确 `WxH`；`gpt-image-2`+ 额外提供 16 倍数的扩展档位 |
+| 图像编辑 | 同步接口内联图片内容项；wan 系列走异步任务 | `extra_body.image` 传 Data URI 数组，`response_format` 必须置于 `extra_body` 内 | `/images/edits` multipart；响应优先 `b64_json`，兼容 `url` |
+| 反向提示词 | 文生图支持（`negative_prompt`）；编辑路径为空 | 不支持，请求中忽略 | 不支持，请求中忽略 |
+| 默认模型 | `qwen-image-2.0-pro` | `agnes-image-2.5-flash` | `gpt-image-2` |
+| 模型列表端点 | `GET /compatible-mode/v1/models` | `GET /v1/models` | `GET <base>/models` |
+| 图像模型过滤 | `qwen-image*` / `wan*image*` | `agnes-image-*` | `gpt-image*` / `chatgpt-image*` / `gpt-4o-image*` |
+| 额外配置 | — | — | `requiresBaseUrl`：设置页显示 Base URL 行，缺失时拒绝生成 |
 
-新增提供商：实现 `ImageProvider` + 提供 `ProviderDefinition` + 在 `GenBrushApp.onCreate()` 注册；设置页选择器自动列出，配置按 `definition.id` 隔离。
+新增提供商：实现 `ImageProvider` + 提供 `ProviderDefinition` + 在 `GenBrushApp.onCreate()` 注册；设置页选择器自动列出，配置按 `definition.id` 隔离。自部署网关类提供商设 `requiresBaseUrl = true` 即可复用 Base URL 输入、校验与备份导入导出。
 
 ## 7. 核心流程
 
@@ -249,12 +252,13 @@ app/src/main/java/com/example/genbrush/
 - **约定**：Kotlin DSL + version catalog；Compose 版本不由单个依赖指定；Provider 不碰持久化与 UI；模型族判断与尺寸表归属各 `*Definition`；模型列表统一从 `ModelCatalog` 读取、不由 UI 现算，在线发现只由设置页手动触发且不得覆盖用户开关；新增文案需同时补 ZH / EN；不提交密钥、keystore、`local.properties`；Room 改表结构需提交 `app/schemas/` 新版本并编写 `Migration`。
 - **版本号**：`app/build.gradle.kts` 的 `appVersionName` / `appVersionCode` 是唯一来源，`defaultConfig` 与 `BuildConfig.APP_VERSION` 都由它派生；设置页「关于」只读 `BuildConfig.APP_VERSION`，禁止再硬编码。
 - Release **不启用 R8 混淆**，`proguard-rules.pro` 保留但未激活。
-- `network_security_config.xml` 的 `base-config` 默认禁止明文 HTTP（两家 provider 均 HTTPS）；将来接入局域网本地端点时应另加 `domain-config` 白名单，不要重新放开全局明文。
+- `network_security_config.xml` 的 `base-config` 默认禁止明文 HTTP（三家 provider 均要求 HTTPS）；Sub2API 的 Base URL 由用户填写，`BaseUrlRules` 与设置页会直接拒绝 `http://` 并提示改用 HTTPS。将来接入局域网本地端点时应另加 `domain-config` 白名单，不要重新放开全局明文。
 - `data_extraction_rules.xml` 仍是模板（含 TODO）；`AndroidManifest` 中 `allowBackup="false"`，因此云备份实际关闭。
 - Room 为 version 1，已开启 `exportSchema = true` 并在 `app/schemas/` 保存 v1 基线；后续改表结构需一并提交新版本 schema 并编写 `Migration`。
 - `androidx.security:security-crypto` 使用 `1.1.0-alpha06`（alpha 版本）。
 - 依赖装配为手写 Service Locator，无 DI 框架；`FullImageViewerScreen` 与 `SettingsScreen` 直接使用 repository / `DataMigrationManager`，未走 ViewModel。
-- Agnes AI 与图像编辑路径不支持反向提示词。模型清单已持久化缓存并支持手动从上游刷新，但**尺寸表与模型族判断仍是硬编码**：新拉到的模型或自定义模型一律回退到默认尺寸档位；上游模型按 id 前缀过滤，若上游改名或代理第三方图像模型，需要调整 `isImageModelId()` 或手动添加自定义模型。
+- Agnes AI、Sub2API 与图像编辑路径不支持反向提示词。模型清单已持久化缓存并支持手动从上游刷新，但**尺寸表与模型族判断仍是硬编码**：新拉到的模型或自定义模型一律回退到默认尺寸档位；上游模型按 id 前缀过滤，若上游改名或代理第三方图像模型，需要调整 `isImageModelId()` 或手动添加自定义模型。
+- Sub2API 的 OAuth 订阅链路可能不严格按请求的 `size` 出图（上游对带显式 model/size 的请求有路由限制），接口返回 200 只代表请求成功；应用不额外校验返回图片的实际尺寸。
 - JVM 测试覆盖 API DTO、尺寸参数、错误映射、日志脱敏，以及 `PreferenceKeys` 的配置迁移、`ModelCatalog` 的清单规则与 `GenerationCore` 的生成编排；Room、ViewModel 与 UI 仍无自动化测试，`androidTest` 仍是模板。
 
 ## 10. 版本历史

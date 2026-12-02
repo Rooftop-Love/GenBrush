@@ -1,6 +1,6 @@
 # GenBrush
 
-AI 图像生成与编辑 Android 应用，基于 Jetpack Compose 构建。采用多提供商架构，内置 **DashScope（阿里云百炼）** 与 **Agnes AI** 两家图像服务，可在设置页切换，并分别配置 API Key、模型与默认尺寸。
+AI 图像生成与编辑 Android 应用，基于 Jetpack Compose 构建。采用多提供商架构，内置 **DashScope（阿里云百炼）**、**Agnes AI** 与 **Sub2API / OpenAI 兼容中转** 三家图像服务，可在设置页切换，并分别配置 API Key、模型与默认尺寸。
 
 > **文档约定**：`CLAUDE.md` 是项目结构与开发约定的唯一事实源，`docs/CODE_WIKI.md` 是详细代码地图，本文件面向使用者。三者如有冲突，以 `CLAUDE.md` 为准。
 
@@ -8,7 +8,8 @@ AI 图像生成与编辑 Android 应用，基于 Jetpack Compose 构建。采用
 
 - **文生图** — 提示词 + 反向提示词，可选模型与尺寸；生成过程可随时停止，并显示已耗时
 - **图像编辑** — 从相册选图，用提示词进行 AI 编辑
-- **多提供商架构** — 设置页切换 DashScope / Agnes AI，配置按提供商隔离；新增提供商只需实现接口并注册
+- **多提供商架构** — 设置页切换 DashScope / Agnes AI / Sub2API 中转，配置按提供商隔离；新增提供商只需实现接口并注册
+- **OpenAI 兼容中转** — 填写 Sub2API 等网关的 Base URL 与 Key 即可使用 `gpt-image-2` 等模型，走标准 `/images/generations`（文生图）与 `/images/edits`（图生图）
 - **模型清单** — 每个提供商一份本地缓存的模型清单；可手动从上游拉取可用模型，勾选即控制生成/编辑页显示，并支持自定义模型增删
 - **相册** — 搜索、类型筛选、排序、收藏、多选批量删除/收藏、保存到系统相册
 - **图片详情** — 全屏翻页与缩放、保存/分享/删除、复制提示词、基于原图重新生成或继续编辑
@@ -30,6 +31,7 @@ AI 图像生成与编辑 Android 应用，基于 Jetpack Compose 构建。采用
 - 至少一个图像服务提供商的 API Key（在应用内「设置 → 图像服务」填写）：
   - DashScope（阿里云百炼）：[控制台](https://dashscope.aliyun.com/)
   - Agnes AI：`agnes-ai.com` 平台创建
+  - Sub2API / OpenAI 兼容中转：在网关后台创建 API Key，并确认其所属分组已开启「允许生图」；应用内还需填写网关的 Base URL（通常以 `/v1` 结尾，仅支持 HTTPS）
 - 构建环境：JDK 17+、Android Studio Ladybug（2024.2）或更新版本（项目自带 Gradle Wrapper）
 
 ## Getting Started
@@ -109,11 +111,13 @@ app/src/main/java/com/example/genbrush/
 │   │   └── NetworkLoggingInterceptor.kt  # 请求/响应摘要写入 AppLogStore
 │   ├── provider/
 │   │   ├── ImageProvider.kt        # 接口 + 通用请求/结果/异常类型
+│   │   ├── BaseUrlRules.kt        # 用户填写 Base URL 的规范化与校验（仅 HTTPS）
 │   │   ├── OpenAIModelListApi.kt  # OpenAI 兼容 GET /models（手动刷新用）
 │   │   ├── ProviderDefinition.kt   # 提供商元数据与能力声明
 │   │   ├── ProviderRegistry.kt     # 注册表与未知 id 回退
 │   │   ├── dashscope/              # DashScope：qwen 同步 / wan 异步轮询
-│   │   └── agnes/                  # Agnes AI：OpenAI 兼容 images API
+│   │   ├── agnes/                  # Agnes AI：OpenAI 兼容 images API
+│   │   └── sub2api/                # Sub2API 等中转：用户配置 Base URL 的 OpenAI Images API
 │   └── repository/
 │       ├── GenerationCore.kt        # 纯 Kotlin 生成编排（可 JVM 单测）
 │       └── GenerationRepository.kt  # Android 依赖适配、输入图编码
@@ -134,14 +138,16 @@ app/src/main/java/com/example/genbrush/
 ## 接入新的图像提供商
 
 1. 在 `data/provider/<id>/` 下实现 `ImageProvider`（文生图、图编辑、`supportedSizes`；可选 `fetchModels(credentials)` 配合 `supportsModelListing = true` 支持在线发现模型）。
-2. 提供对应的 `ProviderDefinition`（id、显示名、预置生成/编辑模型作为清单种子、默认模型、`supportsImageEdit`、API Key 提示）。
+2. 提供对应的 `ProviderDefinition`（id、显示名、预置生成/编辑模型作为清单种子、默认模型、`supportsImageEdit`、API Key 提示；自部署网关 / 中转站类提供商另设 `requiresBaseUrl = true` 并提供 Base URL 提示）。
 3. 在 `GenBrushApp.onCreate()` 中构造实现并注册进 `ProviderRegistry`。
 
-设置页的提供商选择器会自动列出新注册项；API Key、默认模型/尺寸与模型清单缓存（`catalog_<id>`）均按 `definition.id` 命名空间隔离存储。清单首次由预置模型播种，之后只由设置页的开关和「从上游获取模型」按钮更新。
+设置页的提供商选择器会自动列出新注册项；API Key、服务地址（`base_url_<id>`，仅需要时）、默认模型/尺寸与模型清单缓存（`catalog_<id>`）均按 `definition.id` 命名空间隔离存储。清单首次由预置模型播种，之后只由设置页的开关和「从上游获取模型」按钮更新。
+
+`./gradlew test` 运行 JVM 单元测试，覆盖 API 数据模型与尺寸参数转换、Base URL 校验、画幅解析、错误映射、日志脱敏、配置迁移、模型清单合并规则与生成编排（11 个测试类 / 83 个用例）。
 
 ## Testing
 
-`./gradlew test` 运行 JVM 单元测试，覆盖 API 数据模型与尺寸参数转换、画幅解析、错误映射、日志脱敏、配置迁移、模型清单合并规则与生成编排（9 个测试类 / 65 个用例）。`./gradlew connectedAndroidTest` 需要设备或模拟器，目前仅有模板用例。CI（`android.yml`）在 push / PR 时执行 `assembleDebug` + `test` + `lintDebug` 并上传 debug APK。
+`./gradlew connectedAndroidTest` 需要设备或模拟器，目前仅有模板用例。CI（`android.yml`）在 push / PR 时执行 `assembleDebug` + `test` + `lintDebug` 并上传 debug APK。
 
 ## Contributing
 
@@ -155,5 +161,6 @@ MIT License - 详见 [LICENSE](LICENSE)
 
 - [DashScope API](https://dashscope.aliyun.com/) - 阿里云百炼
 - [Agnes AI](https://agnes-ai.com/) - 图像生成服务
+- [Sub2API](https://github.com/Wei-Shaw/sub2api) - OpenAI 兼容的订阅配额网关（本应用仅作为其 Images API 的客户端）
 - [Jetpack Compose](https://developer.android.com/jetpack/compose) / [Material 3](https://m3.material.io/)
 - [Coil](https://github.com/coil-kt/coil) - 图片加载

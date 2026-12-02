@@ -168,12 +168,30 @@ class PreferenceKeysTest {
     }
 
     @Test
-    fun `只把七类前缀识别为提供商命名空间键`() {
+    fun `只把八类前缀识别为提供商命名空间键`() {
         assertTrue(PreferenceKeys.isProviderScoped("api_key_dashscope"))
+        assertTrue(PreferenceKeys.isProviderScoped("base_url_sub2api"))
         assertTrue(PreferenceKeys.isProviderScoped("custom_edit_models_agnes"))
         assertFalse(PreferenceKeys.isProviderScoped("api_key"))
         assertFalse(PreferenceKeys.isProviderScoped("language"))
         assertFalse(PreferenceKeys.isProviderScoped("backend_type"))
+    }
+
+    @Test
+    fun `服务地址按提供商命名空间随备份导入导出`() {
+        val settings = mapOf(
+            "provider_id" to "sub2api",
+            "api_key" to "k",
+            "base_url_sub2api" to "https://relay.example.com/v1",
+            "base_url_other" to "https://other.example.com/v1"
+        )
+
+        val resolved = PreferenceKeys.resolveImported(settings, "dashscope")
+
+        assertEquals("https://relay.example.com/v1", resolved["base_url_sub2api"])
+        assertEquals("https://other.example.com/v1", resolved["base_url_other"])
+        assertEquals("k", resolved["api_key_sub2api"])
+        assertEquals("base_url_sub2api", PreferenceKeys.baseUrlKey("sub2api"))
     }
 
     @Test

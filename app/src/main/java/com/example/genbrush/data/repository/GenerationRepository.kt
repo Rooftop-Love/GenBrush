@@ -29,6 +29,8 @@ class GenerationRepository(
 
     override fun apiKey(providerId: String): String = prefs.providerApiKey(providerId)
 
+    override fun baseUrl(providerId: String): String = prefs.providerBaseUrl(providerId)
+
     private val storage = object : GenerationStorage {
         override suspend fun saveFromUrl(url: String, entry: ImageEntry): ImageEntry =
             imageStore.saveImageFromUrl(url, entry)

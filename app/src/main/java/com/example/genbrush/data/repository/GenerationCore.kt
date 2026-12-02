@@ -2,6 +2,7 @@ package com.example.genbrush.data.repository
 
 import com.example.genbrush.data.local.ImageEntry
 import com.example.genbrush.data.provider.ImageEditRequest
+import com.example.genbrush.data.provider.ImageProvider
 import com.example.genbrush.data.provider.ProviderCredentials
 import com.example.genbrush.data.provider.ProviderImage
 import com.example.genbrush.data.provider.ProviderRegistry
@@ -12,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 interface GenerationPreferences {
     val providerId: String
     fun apiKey(providerId: String): String
+    /** 仅 requiresBaseUrl 的提供商使用；默认返回空串以兼容不需要地址的提供商与测试桩。 */
+    fun baseUrl(providerId: String): String = ""
 }
 
 /** 生成结果的落盘能力，纯接口，屏蔽 Room / 文件系统。 */
@@ -50,11 +53,11 @@ class GenerationCore(
                 "negativePromptChars=${request.negativePrompt.length}"
         )
         val result = try {
-            val credentials = ProviderCredentials(prefs.apiKey(providerId))
-            if (credentials.apiKey.isBlank()) {
-                Result.failure(Exception(ERROR_MISSING_API_KEY))
-            } else {
-                provider.generateTextToImage(credentials, request).fold(
+            val credentials = credentialsFor(provider)
+            when {
+                credentials == null -> Result.failure(Exception(ERROR_MISSING_BASE_URL))
+                credentials.apiKey.isBlank() -> Result.failure(Exception(ERROR_MISSING_API_KEY))
+                else -> provider.generateTextToImage(credentials, request).fold(
                     onSuccess = {
                         saveImage(
                             it,
@@ -108,13 +111,12 @@ class GenerationCore(
                 "promptChars=${prompt.length} imageScheme=$imageScheme"
         )
         val result = try {
-            val credentials = ProviderCredentials(prefs.apiKey(providerId))
-            if (!provider.definition.supportsImageEdit) {
-                Result.failure(Exception(ERROR_EDIT_UNSUPPORTED))
-            } else if (credentials.apiKey.isBlank()) {
-                Result.failure(Exception(ERROR_MISSING_API_KEY))
-            } else {
-                provider.generateImageEdit(
+            val credentials = credentialsFor(provider)
+            when {
+                !provider.definition.supportsImageEdit -> Result.failure(Exception(ERROR_EDIT_UNSUPPORTED))
+                credentials == null -> Result.failure(Exception(ERROR_MISSING_BASE_URL))
+                credentials.apiKey.isBlank() -> Result.failure(Exception(ERROR_MISSING_API_KEY))
+                else -> provider.generateImageEdit(
                     credentials,
                     ImageEditRequest(
                         prompt = prompt,
@@ -150,6 +152,20 @@ class GenerationCore(
         return result
     }
 
+    /**
+     * 组装凭据：requiresBaseUrl 的提供商在地址缺失时返回 null，
+     * 调用方据此直接失败而不触碰网络，也不读取 / 编码原图。
+     */
+    private fun credentialsFor(provider: ImageProvider): ProviderCredentials? {
+        val providerId = provider.definition.id
+        val baseUrl = if (provider.definition.requiresBaseUrl) {
+            prefs.baseUrl(providerId).trim().ifBlank { return null }
+        } else {
+            ""
+        }
+        return ProviderCredentials(apiKey = prefs.apiKey(providerId), baseUrl = baseUrl)
+    }
+
     private suspend fun saveImage(
         image: ProviderImage,
         prompt: String,
@@ -178,5 +194,6 @@ class GenerationCore(
     companion object {
         const val ERROR_MISSING_API_KEY = "请先在设置中配置 API Key"
         const val ERROR_EDIT_UNSUPPORTED = "当前提供商不支持图像编辑"
+        const val ERROR_MISSING_BASE_URL = "请先在设置中配置服务地址"
     }
 }

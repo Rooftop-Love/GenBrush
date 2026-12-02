@@ -8,6 +8,7 @@ import com.example.genbrush.data.local.ModelCatalog
 import com.example.genbrush.data.local.ModelCatalogRules
 import com.example.genbrush.data.local.ModelSeed
 import com.example.genbrush.data.local.PreferencesManager
+import com.example.genbrush.data.provider.BaseUrlRules
 import com.example.genbrush.data.provider.ProviderCredentials
 import com.example.genbrush.data.provider.ProviderDefinition
 import com.example.genbrush.data.provider.ProviderRegistry
@@ -25,6 +26,11 @@ data class SettingsState(
     val apiKey: String = "",
     val apiKeyDirty: Boolean = false,
     val isApiKeyVisible: Boolean = false,
+    // 服务地址（仅 requiresBaseUrl 的提供商显示输入框并参与「已配置」判定）
+    val baseUrl: String = "",
+    val baseUrlDirty: Boolean = false,
+    val baseUrlError: String? = null,
+    val requiresBaseUrl: Boolean = false,
     val defaultModel: String = PreferencesManager.DEFAULT_MODEL,
     val defaultSize: String = PreferencesManager.DEFAULT_SIZE,
     val language: String = PreferencesManager.LANGUAGE_ZH,
@@ -96,6 +102,49 @@ class SettingsViewModel(
 
     fun consumeSaveSuccess() {
         _state.update { it.copy(saveSuccess = false) }
+    }
+
+    fun updateBaseUrl(value: String) {
+        val saved = prefs.providerBaseUrl(_state.value.providerId)
+        _state.update {
+            it.copy(
+                baseUrl = value,
+                baseUrlDirty = BaseUrlRules.normalize(value) != saved,
+                baseUrlError = null
+            )
+        }
+    }
+
+    /**
+     * 校验并保存服务地址。仅接受 HTTPS 的合法地址；校验失败时把本地化原因写入 [SettingsState.baseUrlError] 并返回 false。
+     */
+    fun saveBaseUrl(): Boolean {
+        val current = _state.value
+        val normalized = BaseUrlRules.normalize(current.baseUrl)
+        val s = resolveAppStrings(prefs.language)
+        val issue = BaseUrlRules.validate(normalized)
+        if (issue != null) {
+            _state.update {
+                it.copy(
+                    baseUrlError = when (issue) {
+                        BaseUrlRules.Issue.INVALID -> s.errBaseUrlInvalid
+                        BaseUrlRules.Issue.CLEARTEXT -> s.errBaseUrlCleartext
+                    }
+                )
+            }
+            return false
+        }
+        prefs.setProviderBaseUrl(current.providerId, normalized)
+        _state.update {
+            it.copy(
+                baseUrl = normalized,
+                baseUrlDirty = false,
+                baseUrlError = null,
+                configuredProviderIds = computeConfiguredProviders(),
+                saveSuccess = true
+            )
+        }
+        return true
     }
 
     fun selectModel(model: String) {
@@ -206,12 +255,13 @@ class SettingsViewModel(
             _state.update { it.copy(modelRefreshMessage = s.errApiKey, modelRefreshFailed = true) }
             return
         }
+        val baseUrl = effectiveBaseUrl(state, s.errMissingBaseUrl) ?: return
         _state.update {
             it.copy(isRefreshingModels = true, modelRefreshMessage = null, modelRefreshFailed = false)
         }
         viewModelScope.launch {
             val result = try {
-                provider.fetchModels(ProviderCredentials(apiKey))
+                provider.fetchModels(ProviderCredentials(apiKey, baseUrl))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -288,11 +338,38 @@ class SettingsViewModel(
         applyProviderState(prefs.providerId)
     }
 
+    /** 需要服务地址的提供商必须同时具备 Key 与地址才算「已配置」。 */
+    private fun isProviderConfigured(definition: ProviderDefinition): Boolean {
+        if (prefs.providerApiKey(definition.id).isBlank()) return false
+        return !definition.requiresBaseUrl || prefs.providerBaseUrl(definition.id).isNotBlank()
+    }
+
     private fun computeConfiguredProviders(): Set<String> =
         registry.all()
-            .map { it.definition.id }
-            .filter { prefs.providerApiKey(it).isNotBlank() }
+            .map { it.definition }
+            .filter { isProviderConfigured(it) }
+            .map { it.id }
             .toSet()
+
+    /**
+     * 刷新模型时使用的服务地址：输入框里有未保存的草稿则先校验，不合法时写入提示并返回 null。
+     * 不需要地址的提供商返回空串。
+     */
+    private fun effectiveBaseUrl(state: SettingsState, missingMessage: String): String? {
+        if (!state.requiresBaseUrl) return ""
+        val draft = BaseUrlRules.normalize(state.baseUrl)
+        if (draft.isBlank()) {
+            _state.update { it.copy(modelRefreshMessage = missingMessage, modelRefreshFailed = true) }
+            return null
+        }
+        if (state.baseUrlDirty && !saveBaseUrl()) {
+            _state.update {
+                it.copy(modelRefreshMessage = it.baseUrlError ?: missingMessage, modelRefreshFailed = true)
+            }
+            return null
+        }
+        return draft
+    }
 
     private fun addCustomModel(
         input: String,
@@ -362,6 +439,10 @@ class SettingsViewModel(
             it.copy(
                 apiKey = prefs.providerApiKey(resolvedId),
                 apiKeyDirty = false,
+                baseUrl = prefs.providerBaseUrl(resolvedId),
+                baseUrlDirty = false,
+                baseUrlError = null,
+                requiresBaseUrl = definition.requiresBaseUrl,
                 defaultModel = effectiveDefaultModel,
                 defaultSize = safeSize,
                 language = prefs.language,

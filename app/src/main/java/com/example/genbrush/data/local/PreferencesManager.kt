@@ -62,6 +62,15 @@ class PreferencesManager(context: Context) {
         prefs.edit { putString(PreferenceKeys.apiKeyKey(providerId), value) }
     }
 
+    /** 读取指定提供商的服务地址（仅 requiresBaseUrl 的提供商使用，旧版无此键时为空） */
+    fun providerBaseUrl(providerId: String): String =
+        prefs.getString(PreferenceKeys.baseUrlKey(providerId), null)?.trim().orEmpty()
+
+    fun setProviderBaseUrl(providerId: String, value: String) {
+        prefs.edit { putString(PreferenceKeys.baseUrlKey(providerId), value) }
+        notifyConfigChanged()
+    }
+
     /** 读取指定提供商的默认模型；未单独配置时，默认提供商兼容旧版全局键，其余回退到 fallback */
     fun defaultModel(providerId: String, fallback: String = DEFAULT_MODEL): String =
         PreferenceKeys.resolveRead(
