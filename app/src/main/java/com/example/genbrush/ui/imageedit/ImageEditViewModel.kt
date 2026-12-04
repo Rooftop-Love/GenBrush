@@ -9,10 +9,12 @@ import com.example.genbrush.data.local.ModelCapability
 import com.example.genbrush.data.local.ModelCatalogRules
 import com.example.genbrush.data.local.ModelSeed
 import com.example.genbrush.data.local.PreferencesManager
+import com.example.genbrush.data.local.db.GenerationTaskEntity
 import com.example.genbrush.data.provider.ProviderRegistry
 import com.example.genbrush.data.provider.SizeOption
-import com.example.genbrush.ui.common.mapError
 import com.example.genbrush.data.repository.GenerationRepository
+import com.example.genbrush.data.repository.GenerationTaskManager
+import com.example.genbrush.ui.common.mapError
 import com.example.genbrush.ui.localization.resolveAppStrings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -46,19 +48,24 @@ data class ImageEditState(
 class ImageEditViewModel(
     private val repository: GenerationRepository,
     private val prefs: PreferencesManager,
-    private val registry: ProviderRegistry
+    private val registry: ProviderRegistry,
+    private val taskManager: GenerationTaskManager
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ImageEditState())
     val state: StateFlow<ImageEditState> = _state.asStateFlow()
-    private var generationJob: Job? = null
+    private var submitJob: Job? = null
+    private var taskObserverJob: Job? = null
     private var timerJob: Job? = null
+    private var activeTaskId: String? = null
 
     init {
         refreshModels(applyDefaults = true)
-        // 配置变化后刷新模型清单，但保留本页已选中的模型（除非它已被从清单中关闭）
         viewModelScope.launch {
             prefs.configVersion.drop(1).collect { refreshModels(applyDefaults = false) }
+        }
+        viewModelScope.launch {
+            taskManager.latestActiveTask(GenerationTaskEntity.TYPE_IMAGE_EDIT)?.let { observeTask(it.id) }
         }
     }
 
@@ -132,9 +139,6 @@ class ImageEditViewModel(
         _state.update { it.copy(selectedSize = size) }
     }
 
-    /**
-     * 确保当前选中尺寸在可用列表中；若不在则回退到列表首个选项。
-     */
     private fun ensureSupportedSize(currentSize: String, sizes: List<SizeOption>): String {
         if (sizes.isEmpty()) return currentSize
         return if (sizes.any { it.value == currentSize }) currentSize else sizes.first().value
@@ -144,7 +148,8 @@ class ImageEditViewModel(
         val currentState = _state.value
         if (currentState.isGenerating || !currentState.supportsImageEdit) return
         val s = resolveAppStrings(prefs.language)
-        if (currentState.sourceImageUri == null) {
+        val sourceUri = currentState.sourceImageUri
+        if (sourceUri == null) {
             _state.update { it.copy(error = s.errSelectImage) }
             return
         }
@@ -153,6 +158,7 @@ class ImageEditViewModel(
             return
         }
 
+        taskObserverJob?.cancel()
         _state.update {
             it.copy(
                 isGenerating = true,
@@ -163,48 +169,75 @@ class ImageEditViewModel(
             )
         }
         startTimer()
-
-        generationJob = viewModelScope.launch {
+        submitJob = viewModelScope.launch {
             try {
-                val result = repository.generateImageEdit(
-                    imageUri = currentState.sourceImageUri,
+                val taskId = taskManager.submitImageEdit(
+                    imageUri = sourceUri,
                     prompt = currentState.prompt,
                     model = currentState.selectedModel,
-                    size = currentState.selectedSize,
-                    context = context
+                    size = currentState.selectedSize
                 )
-                result.fold(
-                    onSuccess = { entry ->
-                        _state.update {
-                            it.copy(
-                                isGenerating = false,
-                                resultImageFile = repository.getLocalImagePath(entry),
-                                resultImageId = entry.id,
-                                resultPrompt = entry.prompt,
-                                resultModel = entry.model
-                            )
-                        }
-                    },
-                    onFailure = { e ->
-                        if (e is CancellationException) throw e
-                        _state.update {
-                            it.copy(
-                                isGenerating = false,
-                                error = mapError(e, s)
-                            )
-                        }
-                    }
-                )
-            } catch (_: CancellationException) {
-                // User stopped the generation.
-            } finally {
+                observeTask(taskId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(isGenerating = false, error = mapError(e, s)) }
                 finishGeneration()
             }
         }
     }
 
+    private fun observeTask(taskId: String) {
+        activeTaskId = taskId
+        taskObserverJob?.cancel()
+        taskObserverJob = viewModelScope.launch {
+            taskManager.observeTask(taskId).collect { latest ->
+                if (latest == null) return@collect
+                when {
+                    latest.status == GenerationTaskEntity.STATUS_SUCCEEDED && latest.resultImageId != null -> {
+                        val entry = repository.getEntryById(latest.resultImageId)
+                        if (entry == null) {
+                            _state.update { it.copy(error = taskFailedMessage()) }
+                        } else {
+                            _state.update {
+                                it.copy(
+                                    resultImageFile = repository.getLocalImagePath(entry),
+                                    resultImageId = entry.id,
+                                    resultPrompt = entry.prompt,
+                                    resultModel = entry.model
+                                )
+                            }
+                        }
+                        finishGeneration()
+                        taskObserverJob?.cancel()
+                    }
+                    !latest.isActive -> {
+                        _state.update { it.copy(error = latest.errorMessage ?: taskFailedMessage()) }
+                        finishGeneration()
+                        taskObserverJob?.cancel()
+                    }
+                    else -> _state.update {
+                        it.copy(
+                            isGenerating = true,
+                            resultPrompt = latest.prompt,
+                            resultModel = latest.model,
+                            error = null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun taskFailedMessage() = resolveAppStrings(prefs.language).errGenerateFailed
+
     fun stopGeneration() {
-        generationJob?.cancel()
+        val id = activeTaskId
+        if (id != null) {
+            viewModelScope.launch { taskManager.cancelTask(id) }
+        } else {
+            submitJob?.cancel()
+        }
         finishGeneration()
     }
 
@@ -217,7 +250,9 @@ class ImageEditViewModel(
     }
 
     override fun onCleared() {
-        generationJob?.cancel()
+        // 只取消页面观察，不取消应用级生成任务。
+        submitJob?.cancel()
+        taskObserverJob?.cancel()
         timerJob?.cancel()
         super.onCleared()
     }
@@ -228,11 +263,7 @@ class ImageEditViewModel(
             while (true) {
                 delay(1000)
                 _state.update { state ->
-                    if (state.isGenerating) {
-                        state.copy(elapsedSeconds = state.elapsedSeconds + 1)
-                    } else {
-                        state
-                    }
+                    if (state.isGenerating) state.copy(elapsedSeconds = state.elapsedSeconds + 1) else state
                 }
             }
         }
@@ -241,19 +272,23 @@ class ImageEditViewModel(
     private fun finishGeneration() {
         timerJob?.cancel()
         timerJob = null
-        generationJob = null
+        submitJob = null
         _state.update { state ->
             if (state.isGenerating) state.copy(isGenerating = false) else state
         }
     }
 
     companion object {
-        fun factory(repository: GenerationRepository, prefs: PreferencesManager, registry: ProviderRegistry) =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return ImageEditViewModel(repository, prefs, registry) as T
-                }
+        fun factory(
+            repository: GenerationRepository,
+            prefs: PreferencesManager,
+            registry: ProviderRegistry,
+            taskManager: GenerationTaskManager
+        ) = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return ImageEditViewModel(repository, prefs, registry, taskManager) as T
             }
+        }
     }
 }

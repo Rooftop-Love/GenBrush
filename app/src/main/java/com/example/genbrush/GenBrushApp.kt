@@ -9,6 +9,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
 import okio.Path.Companion.toPath
 import com.example.genbrush.data.local.AppLogStore
+import com.example.genbrush.data.local.GenerationTaskStore
 import com.example.genbrush.data.local.ImageStore
 import com.example.genbrush.data.local.PreferencesManager
 import com.example.genbrush.data.network.NetworkLoggingInterceptor
@@ -20,6 +21,7 @@ import com.example.genbrush.data.provider.dashscope.DashScopeProvider
 import com.example.genbrush.data.provider.sub2api.Sub2ApiApi
 import com.example.genbrush.data.provider.sub2api.Sub2ApiProvider
 import com.example.genbrush.data.repository.GenerationRepository
+import com.example.genbrush.data.repository.GenerationTaskManager
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +33,8 @@ import java.util.concurrent.TimeUnit
 class GenBrushApp : Application() {
 
     lateinit var repository: GenerationRepository
+        private set
+    lateinit var taskManager: GenerationTaskManager
         private set
     lateinit var prefs: PreferencesManager
         private set
@@ -87,17 +91,27 @@ class GenBrushApp : Application() {
 
         val gson = GsonBuilder().create()
         val imageStore = ImageStore(this)
+        val sub2ApiApi = Sub2ApiApi(okHttpClient, gson)
 
         // 图像生成提供商注册表：新增提供商时在这里构造并注册
         providerRegistry = ProviderRegistry(
             listOf(
                 DashScopeProvider(DashScopeApi(okHttpClient, gson)),
                 AgnesProvider(AgnesApi(okHttpClient, gson)),
-                Sub2ApiProvider(Sub2ApiApi(okHttpClient, gson))
+                Sub2ApiProvider(sub2ApiApi)
             )
         )
 
-        repository = GenerationRepository(providerRegistry, imageStore, prefs)
+        repository = GenerationRepository(providerRegistry, imageStore, prefs, this)
+        taskManager = GenerationTaskManager(
+            context = this,
+            repository = repository,
+            registry = providerRegistry,
+            prefs = prefs,
+            taskStore = GenerationTaskStore(this),
+            detectSub2Api = { apiKey, baseUrl -> sub2ApiApi.detectAsyncCapability(apiKey, baseUrl) }
+        )
+        taskManager.recoverInterruptedTasks()
 
         _language.value = prefs.language
         _themeMode.value = prefs.themeMode

@@ -372,6 +372,28 @@ class GenerationCoreTest {
     }
 
     @Test
+    fun `异步恢复落盘使用确定性图片 ID 与文件名`() {
+        val h = harness(FakeProvider(definition("dashscope")))
+
+        val result = runBlocking {
+            h.core.saveProviderImage(
+                image = ProviderImage.Remote("https://example.com/recovered.png"),
+                prompt = "a cat",
+                model = "wan-test",
+                size = "1024*1024",
+                negativePrompt = "",
+                type = "text_to_image",
+                entryId = "task-1",
+                fileName = "task-1.jpg"
+            )
+        }
+
+        assertTrue(result.isSuccess)
+        assertEquals("task-1", h.storage.lastEntry?.id)
+        assertEquals("task-1.jpg", h.storage.lastEntry?.fileName)
+    }
+
+    @Test
     fun `成功路径记录 start 与 success 日志`() {
         val provider = FakeProvider(definition("dashscope"))
         val h = harness(provider)

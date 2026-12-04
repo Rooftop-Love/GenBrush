@@ -3,10 +3,12 @@
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.PendingActions
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -32,6 +34,13 @@ sealed class Screen(
         selectedIcon = Icons.Rounded.AutoFixHigh,
         unselectedIcon = Icons.Outlined.AutoFixHigh,
         titleKey = { it.navEdit }
+    )
+
+    data object Tasks : Screen(
+        route = "tasks",
+        selectedIcon = Icons.Rounded.PendingActions,
+        unselectedIcon = Icons.Outlined.PendingActions,
+        titleKey = { it.navTasks }
     )
 
     data object Gallery : Screen(

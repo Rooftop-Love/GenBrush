@@ -1,5 +1,7 @@
 package com.example.genbrush.data.provider.sub2api
 
+import com.example.genbrush.data.provider.AsyncCapability
+import com.example.genbrush.data.provider.AsyncCapabilityDetection
 import com.example.genbrush.data.network.executeCancellable
 import com.example.genbrush.data.provider.OpenAIModelListApi
 import com.example.genbrush.data.provider.ProviderException
@@ -36,6 +38,119 @@ class Sub2ApiApi(
         url = Sub2ApiDefinition.endpoint(baseUrl, GENERATIONS_PATH),
         body = gson.toJson(request)
     )
+
+    suspend fun submitAsyncGeneration(
+        apiKey: String,
+        baseUrl: String,
+        request: GenerationRequest
+    ): Result<AsyncTaskResponse> {
+        val response = executeForText(
+            Request.Builder()
+                .url(Sub2ApiDefinition.endpoint(baseUrl, GENERATIONS_ASYNC_PATH))
+                .post(gson.toJson(request).toRequestBody("application/json".toMediaType()))
+                .addHeader("Authorization", "Bearer $apiKey")
+                .build()
+        )
+        return response.fold(
+            onSuccess = { parseAsyncResponse(it.first, it.second) },
+            onFailure = { Result.failure(it) }
+        )
+    }
+
+    suspend fun submitAsyncEdit(
+        apiKey: String,
+        baseUrl: String,
+        request: ImageEditRequest
+    ): Result<AsyncTaskResponse> {
+        val response = executeForText(
+            Request.Builder()
+                .url(Sub2ApiDefinition.endpoint(baseUrl, EDITS_ASYNC_PATH))
+                .post(buildEditBody(request))
+                .addHeader("Authorization", "Bearer $apiKey")
+                .build()
+        )
+        return response.fold(
+            onSuccess = { parseAsyncResponse(it.first, it.second) },
+            onFailure = { Result.failure(it) }
+        )
+    }
+
+    suspend fun getAsyncTask(
+        apiKey: String,
+        baseUrl: String,
+        taskId: String
+    ): Result<AsyncTaskResponse> {
+        val response = executeForText(
+            Request.Builder()
+                .url(Sub2ApiDefinition.endpoint(baseUrl, "$TASKS_PATH/$taskId"))
+                .get()
+                .addHeader("Authorization", "Bearer $apiKey")
+                .build()
+        )
+        return response.fold(
+            onSuccess = { parseAsyncResponse(it.first, it.second) },
+            onFailure = { Result.failure(it) }
+        )
+    }
+
+    /**
+     * 非计费能力探测：当前 Sub2API handler 在创建任务前拒绝空请求。
+     * 400 + 已知参数错误代表可用；404 代表未开启/旧版/分组不支持；其他结果保持 UNKNOWN。
+     */
+    suspend fun detectAsyncCapability(apiKey: String, baseUrl: String): AsyncCapabilityDetection {
+        val response = executeForText(
+            Request.Builder()
+                .url(Sub2ApiDefinition.endpoint(baseUrl, GENERATIONS_ASYNC_PATH))
+                .post("".toRequestBody("application/json".toMediaType()))
+                .addHeader("Authorization", "Bearer $apiKey")
+                .build()
+        )
+        return response.fold(
+            onSuccess = { (code, body) ->
+                val parsed = try { gson.fromJson(body, ImageApiResponse::class.java) } catch (_: Exception) { null }
+                classifyAsyncProbe(code, parsed?.error)
+            },
+            onFailure = { AsyncCapabilityDetection(AsyncCapability.UNKNOWN, it.message) }
+        )
+    }
+
+    private suspend fun executeForText(request: Request): Result<Pair<Int, String>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = client.executeCancellable(request)
+                val text = response.body?.string()
+                    ?: return@withContext Result.failure(Exception("响应内容为空"))
+                Result.success(response.code to text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    internal fun parseAsyncResponse(httpCode: Int, body: String): Result<AsyncTaskResponse> {
+        val parsed = try {
+            gson.fromJson(body, AsyncTaskResponse::class.java)
+        } catch (_: Exception) {
+            null
+        }
+        if (httpCode !in 200..299 || (parsed?.status.isNullOrBlank() && parsed?.error != null)) {
+            val error = parsed?.error
+            return Result.failure(
+                Sub2ApiException(
+                    code = error?.code ?: error?.type ?: "HTTP_$httpCode",
+                    message = error?.message ?: body.takeIf { it.isNotBlank() }?.take(500) ?: "HTTP $httpCode",
+                    httpCode = httpCode
+                )
+            )
+        }
+        // status=failed 且 HTTP 2xx 是任务终态，应交给 provider 映射，而不是按传输错误重试。
+        val id = parsed?.task_id ?: parsed?.id
+        if (id.isNullOrBlank()) {
+            return Result.failure(Exception("异步任务响应中没有 task_id"))
+        }
+        return Result.success(parsed!!)
+    }
 
     suspend fun editImage(
         apiKey: String,
@@ -169,6 +284,29 @@ class Sub2ApiApi(
         const val GENERATIONS_PATH = "/images/generations"
         const val EDITS_PATH = "/images/edits"
         const val MODELS_PATH = "/models"
+        const val GENERATIONS_ASYNC_PATH = "/images/generations/async"
+        const val EDITS_ASYNC_PATH = "/images/edits/async"
+        const val TASKS_PATH = "/images/tasks"
+
+        internal fun classifyAsyncProbe(
+            httpCode: Int,
+            error: ApiError?
+        ): AsyncCapabilityDetection {
+            val message = error?.message
+            return when {
+                httpCode == 400 && message != null && (
+                    message.contains("Request body is empty", ignoreCase = true) ||
+                        message.contains("model is required", ignoreCase = true)
+                    ) -> AsyncCapabilityDetection(AsyncCapability.SUPPORTED)
+
+                httpCode == 404 -> AsyncCapabilityDetection(
+                    AsyncCapability.UNSUPPORTED,
+                    message ?: "Async image tasks are not supported by this deployment"
+                )
+
+                else -> AsyncCapabilityDetection(AsyncCapability.UNKNOWN, message)
+            }
+        }
     }
 }
 

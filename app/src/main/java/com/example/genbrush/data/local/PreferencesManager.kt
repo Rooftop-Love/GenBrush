@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.example.genbrush.data.provider.AsyncCapability
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +60,32 @@ class PreferencesManager(context: Context) {
         ) ?: ""
 
     fun setProviderApiKey(providerId: String, value: String) {
+        val changed = prefs.getString(PreferenceKeys.apiKeyKey(providerId), null) != value
         prefs.edit { putString(PreferenceKeys.apiKeyKey(providerId), value) }
+        if (changed) resetAsyncCapability(providerId)
+    }
+
+    /** 配置阶段缓存；修改地址或 Key 时失效，避免把旧部署的能力用于新配置。 */
+    fun asyncCapability(providerId: String): AsyncCapability =
+        prefs.getString(PreferenceKeys.asyncCapabilityKey(providerId), null)
+            ?.let { stored -> AsyncCapability.entries.firstOrNull { it.name == stored } }
+            ?: AsyncCapability.UNKNOWN
+
+    fun asyncCapabilityCheckedAt(providerId: String): Long =
+        prefs.getString(PreferenceKeys.asyncCapabilityCheckedKey(providerId), null)?.toLongOrNull() ?: 0L
+
+    fun setAsyncCapability(providerId: String, capability: AsyncCapability) {
+        prefs.edit {
+            putString(PreferenceKeys.asyncCapabilityKey(providerId), capability.name)
+            putString(PreferenceKeys.asyncCapabilityCheckedKey(providerId), System.currentTimeMillis().toString())
+        }
+    }
+
+    private fun resetAsyncCapability(providerId: String) {
+        prefs.edit {
+            putString(PreferenceKeys.asyncCapabilityKey(providerId), AsyncCapability.UNKNOWN.name)
+            remove(PreferenceKeys.asyncCapabilityCheckedKey(providerId))
+        }
     }
 
     /** 读取指定提供商的服务地址（仅 requiresBaseUrl 的提供商使用，旧版无此键时为空） */
@@ -67,7 +93,9 @@ class PreferencesManager(context: Context) {
         prefs.getString(PreferenceKeys.baseUrlKey(providerId), null)?.trim().orEmpty()
 
     fun setProviderBaseUrl(providerId: String, value: String) {
+        val changed = prefs.getString(PreferenceKeys.baseUrlKey(providerId), null) != value
         prefs.edit { putString(PreferenceKeys.baseUrlKey(providerId), value) }
+        if (changed) resetAsyncCapability(providerId)
         notifyConfigChanged()
     }
 
@@ -279,12 +307,17 @@ class PreferencesManager(context: Context) {
         defaultSize: String,
         language: String
     ) {
+        val keyChanged = prefs.getString(PreferenceKeys.apiKeyKey(providerId), null) != apiKey
         prefs.edit {
             putString(PreferenceKeys.KEY_PROVIDER_ID, providerId)
             putString(PreferenceKeys.apiKeyKey(providerId), apiKey)
             putString(PreferenceKeys.defaultModelKey(providerId), defaultModel)
             putString(PreferenceKeys.defaultSizeKey(providerId), defaultSize)
             putString(PreferenceKeys.KEY_LANGUAGE, language)
+            if (keyChanged) {
+                putString(PreferenceKeys.asyncCapabilityKey(providerId), AsyncCapability.UNKNOWN.name)
+                remove(PreferenceKeys.asyncCapabilityCheckedKey(providerId))
+            }
         }
         notifyConfigChanged()
     }

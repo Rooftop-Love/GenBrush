@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
                     prefs = app.prefs,
                     repository = app.repository,
                     registry = app.providerRegistry,
+                    taskManager = app.taskManager,
                     language = language,
                     themeMode = themeMode,
                     dynamicColor = dynamicColor,

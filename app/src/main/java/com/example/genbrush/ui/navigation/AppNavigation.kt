@@ -55,6 +55,7 @@ import androidx.navigation.navArgument
 import com.example.genbrush.data.local.PreferencesManager
 import com.example.genbrush.data.provider.ProviderRegistry
 import com.example.genbrush.data.repository.GenerationRepository
+import com.example.genbrush.data.repository.GenerationTaskManager
 import com.example.genbrush.ui.gallery.FullImageViewerScreen
 import com.example.genbrush.ui.gallery.GalleryScreen
 import com.example.genbrush.ui.gallery.GalleryViewModel
@@ -66,6 +67,8 @@ import com.example.genbrush.ui.localization.resolveAppStrings
 import com.example.genbrush.ui.settings.ModelManagementScreen
 import com.example.genbrush.ui.settings.SettingsScreen
 import com.example.genbrush.ui.settings.SettingsViewModel
+import com.example.genbrush.ui.tasks.GenerationTaskViewModel
+import com.example.genbrush.ui.tasks.GenerationTasksScreen
 import com.example.genbrush.ui.texttoimage.TextToImageScreen
 import com.example.genbrush.ui.texttoimage.TextToImageViewModel
 import com.example.genbrush.ui.theme.studioColors
@@ -83,6 +86,7 @@ fun AppNavigation(
     prefs: PreferencesManager,
     repository: GenerationRepository,
     registry: ProviderRegistry,
+    taskManager: GenerationTaskManager,
     language: String,
     themeMode: String,
     dynamicColor: Boolean,
@@ -97,6 +101,7 @@ fun AppNavigation(
         val bottomBarScreens = listOf(
             Screen.TextToImage,
             Screen.ImageEdit,
+            Screen.Tasks,
             Screen.Gallery,
             Screen.Settings
         )
@@ -143,7 +148,7 @@ fun AppNavigation(
             ) {
                 composable(Screen.TextToImage.route) {
                     val vm: TextToImageViewModel = viewModel(
-                        factory = TextToImageViewModel.factory(repository, prefs, registry)
+                        factory = TextToImageViewModel.factory(repository, prefs, registry, taskManager)
                     )
                     LaunchedEffect(pendingRegenerate) {
                         pendingRegenerate?.let { req ->
@@ -176,7 +181,7 @@ fun AppNavigation(
 
                 composable(Screen.ImageEdit.route) {
                     val vm: ImageEditViewModel = viewModel(
-                        factory = ImageEditViewModel.factory(repository, prefs, registry)
+                        factory = ImageEditViewModel.factory(repository, prefs, registry, taskManager)
                     )
                     LaunchedEffect(pendingEditImagePath) {
                         pendingEditImagePath?.let { path ->
@@ -198,6 +203,18 @@ fun AppNavigation(
                     )
                 }
 
+                composable(Screen.Tasks.route) {
+                    val vm: GenerationTaskViewModel = viewModel(
+                        factory = GenerationTaskViewModel.factory(taskManager, registry, prefs)
+                    )
+                    GenerationTasksScreen(
+                        viewModel = vm,
+                        onOpenImage = { imageId ->
+                            navController.navigate(Screen.fullViewerRoute(imageId))
+                        }
+                    )
+                }
+
                 composable(Screen.Gallery.route) {
                     val vm: GalleryViewModel = viewModel(
                         factory = GalleryViewModel.factory(repository)
@@ -212,7 +229,7 @@ fun AppNavigation(
 
                 composable(Screen.Settings.route) {
                     val vm: SettingsViewModel = viewModel(
-                        factory = SettingsViewModel.factory(prefs, registry)
+                        factory = SettingsViewModel.factory(prefs, registry, taskManager)
                     )
                     SettingsScreen(
                         viewModel = vm,
@@ -246,10 +263,10 @@ fun AppNavigation(
                     val vm: SettingsViewModel = if (settingsEntry != null) {
                         viewModel(
                             viewModelStoreOwner = settingsEntry,
-                            factory = SettingsViewModel.factory(prefs, registry)
+                            factory = SettingsViewModel.factory(prefs, registry, taskManager)
                         )
                     } else {
-                        viewModel(factory = SettingsViewModel.factory(prefs, registry))
+                        viewModel(factory = SettingsViewModel.factory(prefs, registry, taskManager))
                     }
                     ModelManagementScreen(
                         viewModel = vm,

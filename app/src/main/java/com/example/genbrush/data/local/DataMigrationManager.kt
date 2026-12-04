@@ -1,6 +1,7 @@
 ﻿package com.example.genbrush.data.local
 
 import android.content.Context
+import com.example.genbrush.data.local.db.GenerationTaskEntity
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ class DataMigrationManager(private val context: Context) {
 
     private val gson = Gson()
     private val imageStore = ImageStore(context)
+    private val taskStore = GenerationTaskStore(context)
 
     suspend fun exportData(outputStream: OutputStream): Int = withContext(Dispatchers.IO) {
         val imageDir = File(context.filesDir, "generated_images")
@@ -26,9 +28,17 @@ class DataMigrationManager(private val context: Context) {
             val settingsJson = gson.toJson(PreferencesManager(context).exportAll())
             zip.putNextEntry(ZipEntry("settings.json"))
             zip.write(settingsJson.toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
+                zip.closeEntry()
 
-            // 2. 导出图片元数据（保持 metadata.json 格式以兼容旧备份）
+                // 2. 导出任务历史；导入时只恢复终态任务，避免在另一台设备重复执行旧请求。
+                val tasks = taskStore.getAll()
+                if (tasks.isNotEmpty()) {
+                    zip.putNextEntry(ZipEntry("generation_tasks.json"))
+                    zip.write(gson.toJson(tasks).toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+
+                // 3. 导出图片元数据（保持 metadata.json 格式以兼容旧备份）
             if (entries.isNotEmpty()) {
                 zip.putNextEntry(ZipEntry("metadata.json"))
                 zip.write(gson.toJson(entries).toByteArray(Charsets.UTF_8))
@@ -100,6 +110,14 @@ class DataMigrationManager(private val context: Context) {
                 val settings: Map<String, String> = gson.fromJson(json, type) ?: emptyMap()
                 PreferencesManager(context).applyImported(settings)
                 settingsApplied = true
+            }
+
+            // 恢复终态任务历史；活动任务不在新设备上自动重提或轮询。
+            val tasksFile = File(tempDir, "generation_tasks.json")
+            if (tasksFile.exists()) {
+                val type = object : TypeToken<List<GenerationTaskEntity>>() {}.type
+                val tasks: List<GenerationTaskEntity> = gson.fromJson(tasksFile.readText(), type) ?: emptyList()
+                tasks.filter { !it.isActive }.forEach { taskStore.insert(it) }
             }
         } finally {
             tempDir.deleteRecursively()

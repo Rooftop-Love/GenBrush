@@ -35,7 +35,7 @@
 | SDK | min 24 / target 36 / compile 36 |
 | 构建 | Gradle 9.4.1（Kotlin DSL）+ AGP 9.2.1 + KSP 2.3.6，JDK 17+ |
 
-核心功能：文生图、图像编辑、多提供商切换、模型管理、相册（搜索/筛选/排序/收藏/批量操作）、全屏查看、ZIP 数据迁移、诊断日志导出、API Key 加密存储、中英双语、Material 3 动态取色。
+核心功能：文生图、图像编辑、多提供商切换、模型管理、持久化生成任务与重启恢复、相册（搜索/筛选/排序/收藏/批量操作）、全屏查看、ZIP 数据迁移、诊断日志导出、API Key 加密存储、中英双语、Material 3 动态取色。
 
 ## 2. 分层架构
 
@@ -49,14 +49,17 @@
 │ AppNavigation：NavHost + 极简底栏 + settings/models + 参数回传 │
 ├───────────────────────────────┬───────────────────────────────┤
 │ GenerationCore / Repository   │ PreferencesManager            │
-│ 编排(纯 Kotlin) + Android 适配│ EncryptedSharedPreferences    │
-│ 结果落盘入库                  │ configVersion 联动信号        │
+│ 编排(纯 Kotlin) + Android 适配│ 异步能力配置缓存              │
+│ GenerationTaskManager         │ configVersion 联动信号        │
+│ 应用级执行 + 重启恢复         │                               │
 ├───────────────────────────────┼───────────────────────────────┤
 │ ProviderRegistry              │ 本地存储 (data/local/)        │
 │  ├─ DashScopeProvider         │  ImageStore → Room(images)    │
-│  │   └─ DashScopeApi          │  图片文件 generated_images/   │
-│  └─ AgnesProvider             │  DataMigrationManager (ZIP)   │
-│      └─ AgnesApi              │  ImageSaver (MediaStore)      │
+│  │   └─ DashScopeApi          │  GenerationTaskStore          │
+│  ├─ AgnesProvider             │    → Room(generation_tasks)   │
+│  │   └─ AgnesApi              │  图片文件 generated_images/   │
+│  └─ Sub2ApiProvider            │  DataMigrationManager (ZIP)   │
+│      └─ Sub2ApiApi             │  ImageSaver (MediaStore)      │
 ├───────────────────────────────┴───────────────────────────────┤
 │ data/network/：executeCancellable、NetworkLoggingInterceptor   │
 │ data/local/AppLogStore：512KB 滚动日志（脱敏 + 导出）           │
@@ -73,8 +76,9 @@ app/src/main/java/com/example/genbrush/
 ├── MainActivity.kt                  # 入口 Activity
 ├── data/
 │   ├── local/
-│   │   ├── db/                      # AppDatabase / ImageDao / ImageEntity
+│   │   ├── db/                      # AppDatabase / ImageDao / ImageEntity / GenerationTaskEntity / GenerationTaskDao
 │   │   ├── AppLogStore.kt           # 诊断日志
+│   │   ├── GenerationTaskStore.kt   # 任务持久化、状态观察与恢复查询
 │   │   ├── DataMigrationManager.kt  # ZIP 导入导出
 │   │   ├── ImageSaver.kt            # 保存到系统相册
 │   │   ├── ImageStore.kt            # 图片文件 + Room 封装 + 旧 JSON 迁移
@@ -86,6 +90,7 @@ app/src/main/java/com/example/genbrush/
 │   │   └── NetworkLoggingInterceptor.kt
 │   ├── provider/
 │   │   ├── ImageProvider.kt         # 接口 + 通用请求/结果/异常
+│   │   ├── AsyncImageProvider.kt    # 可恢复异步提交/查询单任务抽象
 │   │   ├── OpenAIModelListApi.kt   # OpenAI 兼容 GET /models（手动刷新用）
 │   │   ├── ProviderDefinition.kt    # 元数据与 SizeOption
 │   │   ├── ProviderRegistry.kt      # 注册表
@@ -93,7 +98,8 @@ app/src/main/java/com/example/genbrush/
 │   │   └── agnes/                   # Provider / Definition / Api / ApiModels
 │   └── repository/
 │       ├── GenerationCore.kt        # 纯 Kotlin 编排，可 JVM 单测
-│       └── GenerationRepository.kt  # Android 依赖适配 + 输入图编码
+│       ├── GenerationRepository.kt  # Android 依赖适配 + 输入图编码
+│       └── GenerationTaskManager.kt # 应用级任务执行、持久化与重启恢复
 └── ui/
     ├── common/ErrorMapper.kt
     ├── components/                  # StudioComponents、ModelPickerSheet、AspectRatioSizeSheet、
@@ -101,13 +107,14 @@ app/src/main/java/com/example/genbrush/
     ├── gallery/                     # GalleryScreen / GalleryViewModel / FullImageViewerScreen
     ├── imageedit/                   # ImageEditScreen / ImageEditViewModel
     ├── texttoimage/                 # TextToImageScreen / TextToImageViewModel
+    ├── tasks/                       # GenerationTasksScreen / GenerationTaskViewModel
     ├── settings/                    # SettingsScreen / ModelManagementScreen / SettingsViewModel
     ├── localization/                # AppStrings / LocalStrings
     ├── navigation/                  # Screen / AppNavigation
     └── theme/                       # Color / Theme / Type / Shape
 ```
 
-资源：`res/xml/` 下含 `network_security_config.xml`、`file_provider_paths.xml`、`backup_rules.xml`、`data_extraction_rules.xml`；测试位于 `app/src/test/`（11 个 JVM 测试类 / 83 个用例）与 `app/src/androidTest/`（模板）。Room schema 基线位于 `app/schemas/`。
+资源：`res/xml/` 下含 `network_security_config.xml`、`file_provider_paths.xml`、`backup_rules.xml`、`data_extraction_rules.xml`；测试位于 `app/src/test/`（12 个 JVM 测试类 / 91 个用例）与 `app/src/androidTest/`（模板）。Room schema 位于 `app/schemas/`。
 
 ## 4. 模块职责
 
@@ -115,9 +122,9 @@ app/src/main/java/com/example/genbrush/
 
 | 文件 | 职责 |
 |---|---|
-| `GenBrushApp.kt` | 初始化 `AppLogStore`、`PreferencesManager`；构建单一 `OkHttpClient`（60s 连接 / 300s 读写 / 360s 调用超时，挂载 `NetworkLoggingInterceptor`，DEBUG 另加 BODY 日志并脱敏 `Authorization`、`X-API-Key`）；构造 `ProviderRegistry(DashScopeProvider, AgnesProvider, Sub2ApiProvider)` 与 `GenerationRepository`；配置 Coil `SingletonImageLoader`（内存 25% / 磁盘 2%）；以 `language` / `themeMode` / `dynamicColor` `StateFlow` 驱动全局语言与外观切换 |
+| `GenBrushApp.kt` | 初始化 `AppLogStore`、`PreferencesManager`；构建单一 `OkHttpClient`（60s 连接 / 300s 读写 / 360s 调用超时，挂载 `NetworkLoggingInterceptor`，DEBUG 另加 BODY 日志并脱敏 `Authorization`、`X-API-Key`）；构造 `ProviderRegistry(DashScopeProvider, AgnesProvider, Sub2ApiProvider)`、`GenerationRepository` 与应用级 `GenerationTaskManager`，启动时执行任务恢复；配置 Coil `SingletonImageLoader`（内存 25% / 磁盘 2%）；以 `language` / `themeMode` / `dynamicColor` `StateFlow` 驱动全局语言与外观切换 |
 | `MainActivity.kt` | `ComponentActivity` + edge-to-edge（随主题同步系统栏外观），从 `application` 取依赖，在 `GenBrushTheme` 中挂载 `AppNavigation` |
-| `AppNavigation.kt` / `Screen.kt` | 四个底部 Tab 路由 + `settings/models` 模型管理路由 + `gallery/image/{imageId}` 详情；通过 `viewModel(factory = ...)` 创建各 ViewModel；协调「同款生成」与「编辑此图」参数回传 |
+| `AppNavigation.kt` / `Screen.kt` | 五个底部 Tab 路由（含任务中心）+ `settings/models` 模型管理路由 + `gallery/image/{imageId}` 详情；通过 `viewModel(factory = ...)` 创建各 ViewModel；协调「同款生成」与「编辑此图」参数回传 |
 
 ### 4.2 Provider 层
 
@@ -128,16 +135,17 @@ app/src/main/java/com/example/genbrush/
 | `ProviderDefinition.kt` | id、中英显示名、预设生成/编辑模型（清单种子）、默认模型、`supportsImageEdit`、`supportsModelListing`、API Key 提示、`requiresBaseUrl` + Base URL 提示（自部署网关 / 中转站）、`SizeOption(value = "宽*高", label)`；`isImageModelId()` 过滤上游返回的图像模型 |
 | `OpenAIModelListApi.kt` | 三家共用的 OpenAI 兼容 `GET /models` 请求与解析，含 `ModelListException`；DashScope 用 `compatible-mode/v1/models`，Agnes 用 `v1/models`，Sub2API 用用户配置的 `<base>/models` |
 | `ProviderRegistry.kt` | 保存注册列表，`resolve(id)` 在未知 id 时回退到第一个注册项 |
-| `dashscope/` | `DashScopeProvider` 判断 `isWanModel` 走异步任务，否则走同步多模态接口；`DashScopeApi` 负责三个端点与轮询（5s × 120 次）；`DashScopeDefinition` 维护模型族谓词与各系列尺寸表；`ApiModels` 为 Gson DTO |
+| `dashscope/` | `DashScopeProvider` 判断 `isWanModel` 走异步任务，否则走同步多模态接口；`DashScopeApi` 负责三个端点与单次任务查询（兼容旧调用时 5s × 120 次轮询）；`DashScopeDefinition` 维护模型族谓词与各系列尺寸表；`ApiModels` 为 Gson DTO |
 | `agnes/` | `AgnesProvider` 用同一 `GenerationRequest` 处理文生图与图编辑；`AgnesApi` 调用 `POST https://apihub.agnes-ai.com/v1/images/generations`；`AgnesDefinition.apiSizeParams` 把内部 `W*H` 反查为 2.5/2.1 的档位值 + ratio，2.0 及未知模型用精确 `WxH` |
-| `sub2api/` | `Sub2ApiProvider` 面向 **用户配置 Base URL** 的 OpenAI Images API（`requiresBaseUrl = true`）：文生图走 JSON `POST <base>/images/generations`，图生图走 `multipart/form-data` `POST <base>/images/edits`（与官方一致，`image` 为文件字段），可选参数缺省不下发；`Sub2ApiDefinition.apiSize` 把 `W*H` 转为 `WxH`，`gpt-image-2`+ 提供扩展尺寸档，`endpoint()` 负责拼接；响应优先 `b64_json`、其次 `url`；`Sub2ApiException` 额外携带 `httpCode` |
+| `sub2api/` | `Sub2ApiProvider` 面向 **用户配置 Base URL** 的 OpenAI Images API（`requiresBaseUrl = true`）：同步文生图走 JSON `POST <base>/images/generations`，同步图生图走 `multipart/form-data` `POST <base>/images/edits`；配置检测为支持时，改走 `POST .../{generations,edits}/async` + `GET <base>/images/tasks/{task_id}`。能力探测使用不会创建任务的空请求，结果缓存在 `async_capability_<id>`，修改 Key/地址后失效。响应优先 `b64_json`、其次 `url`；异步结果读取对象存储 URL。`Sub2ApiException` 额外携带 `httpCode` |
 
 ### 4.3 Repository 层
 
 生成入口拆成两层，编排分支可在 JVM 单测中直接覆盖：
 
 - `GenerationCore`（纯 Kotlin，无 Android 依赖）：解析当前 provider → 组装凭据（`requiresBaseUrl` 的 provider 在地址缺失时直接失败，不触碰网络、不读取原图）→ 校验 Key 非空 → 调用 provider → 按 `ProviderImage.Remote`（下载 URL）或 `Raw`（写字节）落盘 → 写 start / success / failed 日志。透传 `CancellationException`，其余异常包装为 `Result.failure`。依赖经 `GenerationPreferences`（`apiKey` / `baseUrl`）/ `GenerationStorage` / `GenerationLogSink` 三个接口注入。
-- `GenerationRepository`：把 `PreferencesManager`、`ImageStore`、`AppLogStore` 适配成上述接口，并负责 `generateImageEdit` 中把输入图片降采样至 2048px、JPEG 85% 压缩后编码为 `data:image/jpeg;base64,...`（以 suspend lambda 延迟执行，校验不通过就不解码）。编辑路径 `negativePrompt` 固定为空。
+- `GenerationRepository`：把 `PreferencesManager`、`ImageStore`、`AppLogStore` 适配成上述接口，并负责 `generateImageEdit` 中把输入图片降采样至 2048px、JPEG 85% 压缩后编码为 `data:image/jpeg;base64,...`（以 suspend lambda 延迟执行，校验通过才解码）。编辑路径 `negativePrompt` 固定为空。
+- `GenerationTaskManager`：应用级任务协调器。提交前写 `generation_tasks`，实际协程不依赖 ViewModel；异步提交返回后先把 `task_id` 写盘再轮询。启动时恢复带远端 ID 的活动任务，同步/提交结果不明的任务标记 `UNKNOWN`。Sub2API 仅在提交阶段收到明确 404 时安全回退同步；已接受、超时、轮询失败均不重复生成。异步成功使用任务 ID 作为图片主键与确定性文件名，避免重启恢复重复入库；若远端成功但本地下载/写盘失败，任务保持可恢复并延迟重试，而不是标记终态失败。
 - 另提供相册查询、本地路径、删除、收藏等薄封装。
 
 ### 4.4 本地存储与诊断
@@ -145,7 +153,9 @@ app/src/main/java/com/example/genbrush/
 | 文件 | 职责 |
 |---|---|
 | `ImageStore.kt` | 以 `ImageEntry` DTO 对外；文件存于 `filesDir/generated_images/`；`saveImage` / `saveImageFromUrl` / `saveImageFromBytes`；首次访问时用 `Mutex` 把旧 `metadata.json` 导入 Room 并重命名为 `.bak`；`importEntries` 跳过已存在 id 且要求文件已就位 |
-| `db/AppDatabase.kt` | Room `genbrush.db`，version 1，`exportSchema = true`，v1 schema 基线导出到 `app/schemas/`，单例懒加载 |
+| `GenerationTaskStore.kt` | 任务表统一入口：插入、更新、单任务/最近任务观察、活动任务与终态历史清理 |
+| `db/AppDatabase.kt` | Room `genbrush.db`，version 2，`exportSchema = true`，schema 保存在 `app/schemas/`；v1→v2 迁移新增 `generation_tasks`，不改动相册数据，单例懒加载 |
+| `db/GenerationTaskEntity.kt` | 持久化任务：本地/远端 ID、提供商、请求参数、异步模式、状态、结果图片 ID、错误、凭据指纹与过期时间；`isRecoverable` 仅对持有远端 ID 的活动异步任务为真 |
 | `db/ImageEntity.kt` | `images` 表：`id / fileName / prompt / model / timestamp / type / size / negativePrompt / isFavorite / seed`，`timestamp` 与 `isFavorite` 有索引 |
 | `db/ImageDao.kt` | 仅基础 CRUD 与全量 Flow；收藏/搜索/筛选的组合逻辑放在 ViewModel 层 |
 | `ModelCatalog.kt` | 纯 Kotlin：`CatalogModel`（id / 来源 / 生成与编辑能力 / 两组独立开关）、`ModelCatalog`（清单 + 上次刷新时间）、手写 JSON 编解码，以及 `ModelCatalogRules` 的种子、旧配置迁移、上游合并、开关、增删、可见列表规则；由 `ModelCatalogTest` 覆盖 |
@@ -159,7 +169,7 @@ app/src/main/java/com/example/genbrush/
 ### 4.5 UI 层
 
 - 每个页面遵循 `MutableStateFlow<XState>` + 暴露 `StateFlow` + companion `factory(...)` 的模式。
-- `TextToImageViewModel` / `ImageEditViewModel`：维护 prompt、模型、尺寸、`isGenerating`、`elapsedSeconds`；模型列表只来自 `ModelCatalogRules.visibleIds(...)`，不再请求网络；`init` 订阅 `prefs.configVersion.drop(1)` 联动刷新且 `applyDefaults = false`，因此配置变化不会重置用户已选中的模型；持 `generationJob` / `timerJob`，`stopGeneration()` 取消生成并停止计时。
+- `TextToImageViewModel` / `ImageEditViewModel`：维护 prompt、模型、尺寸、`isGenerating`、`elapsedSeconds`；模型列表只来自 `ModelCatalogRules.visibleIds(...)`，不再请求网络；`init` 订阅 `prefs.configVersion.drop(1)` 联动刷新且 `applyDefaults = false`；生成提交给 `GenerationTaskManager` 后只观察 Room 状态，`onCleared()` 不取消应用级任务。`GenerationTaskViewModel` 以 Room Flow 驱动任务中心。
 - `SettingsViewModel`：按 provider 加载 API Key、模型清单缓存、默认模型与尺寸；选择提供商、默认模型/尺寸、语言、模型开关及自定义模型增删均即时落盘；API Key 在表单内点击确认保存；`refreshRemoteModels()` 手动调用 `provider.fetchModels` 并只合并新增 id。
 - `GalleryViewModel`：`computeDisplayedImages` 在 state 内组合筛选与排序；多选批量删除/收藏；`SaveResult` 为一次性事件，UI 展示后 `consumeSaveResult()`。
 - `FullImageViewerScreen`：`HorizontalPager` + 每页独立 zoom state，缩放时禁用翻页；支持保存/分享/删除与回传重新生成、编辑。
@@ -201,18 +211,22 @@ app/src/main/java/com/example/genbrush/
 
 ```
 用户输入 → TextToImageViewModel.generate()
-  → GenerationRepository.generateTextToImage() → GenerationCore.textToImage()
-  → registry.resolve(prefs.providerId) → 校验 providerApiKey()
-  → provider.generateTextToImage(credentials, TextToImageRequest)
+  → GenerationTaskManager：先插入 generation_tasks
+  → GenerationRepository / AsyncImageProvider
+  → 同步结果落盘；异步任务先保存 task_id，再查询状态
   → ProviderImage.Remote / Raw
   → ImageStore.saveImageFromUrl / saveImageFromBytes → Room insert
-  → ViewModel 更新 resultImageFile 或 mapError(e) → UI 渲染结果/错误卡片
+  → ViewModel 观察 generation_tasks → UI 渲染结果/错误卡片
 ```
 全程由 `AppLogStore` 记录 generation start / success / failed（含 provider、model、size、耗时相关字段，但不记录提示词正文或密钥）。
 
 ### 7.2 取消生成
 
-`stopGeneration()` 取消 `generationJob` → `executeCancellable` 的 `invokeOnCancellation { call.cancel() }` 取消 OkHttp 调用 → `CancellationException` 在 API、`GenerationCore` 与 Repository 层均被显式重抛而非转成失败结果 → ViewModel `catch` 中静默结束，`finally` 停止计时并复位 `isGenerating`。
+`stopGeneration()` 取消页面观察并调用 `taskManager.cancelTask()`：取消本地执行协程、任务标记 `CANCELED`。这不会自动取消已经开始的远端任务；任务中心保留“远端可能仍在执行”的说明。`CancellationException` 在 API、`GenerationCore` 与 Repository 层仍被显式重抛。
+
+### 7.3 进程重启恢复
+
+Application 创建任务协调器后扫描活动任务：持有远端 ID 的异步任务按原 `providerId + remoteTaskId` 恢复查询，成功后幂等下载入相册；同步任务和未取得远端 ID 的任务标记 `UNKNOWN`，不自动重提。任务中心“刷新恢复”只补查可恢复任务。Sub2API 保存 Key/地址时检测异步能力，正常生成直接使用缓存，检测后配置漂移仅在明确未创建任务的提交 404 时安全回退同步。
 
 ### 7.3 配置联动
 
@@ -235,7 +249,7 @@ app/src/main/java/com/example/genbrush/
 ```bash
 ./gradlew assembleDebug          # debug APK
 ./gradlew assembleRelease        # release APK（有凭据才签名）
-./gradlew test                   # JVM 单测：9 个测试类 / 65 个用例
+./gradlew test                   # JVM 单测：API DTO、配置规则、生成编排与任务恢复规则
 ./gradlew lintDebug              # Android lint（CI 中执行）
 ./gradlew connectedAndroidTest   # 设备测试（当前仅模板）
 ```
@@ -254,7 +268,9 @@ app/src/main/java/com/example/genbrush/
 - Release **不启用 R8 混淆**，`proguard-rules.pro` 保留但未激活。
 - `network_security_config.xml` 的 `base-config` 默认禁止明文 HTTP（三家 provider 均要求 HTTPS）；Sub2API 的 Base URL 由用户填写，`BaseUrlRules` 与设置页会直接拒绝 `http://` 并提示改用 HTTPS。将来接入局域网本地端点时应另加 `domain-config` 白名单，不要重新放开全局明文。
 - `data_extraction_rules.xml` 仍是模板（含 TODO）；`AndroidManifest` 中 `allowBackup="false"`，因此云备份实际关闭。
-- Room 为 version 1，已开启 `exportSchema = true` 并在 `app/schemas/` 保存 v1 基线；后续改表结构需一并提交新版本 schema 并编写 `Migration`。
+- Room 为 version 2，已开启 `exportSchema = true` 并在 `app/schemas/` 保存 v1/v2 schema；后续改表结构需一并提交新版本 schema 并编写 `Migration`。
+- 异步恢复仅覆盖 DashScope Wan 与检测为支持的 Sub2API 部署；Agnes、DashScope qwen 同步路径在进程退出后只能保留任务历史并标记结果未知。Sub2API 异步能力默认关闭、需要对象存储且限 OpenAI/Grok 分组，并要求使用提交时的同一 API Key 查询；旧同步请求不能通过新任务接口反向找回。
+- 应用未接入 WorkManager/前台服务：强制停止应用后不会继续本地轮询，需下次启动或手动“刷新恢复”；远端异步任务本身仍由服务端继续执行。
 - `androidx.security:security-crypto` 使用 `1.1.0-alpha06`（alpha 版本）。
 - 依赖装配为手写 Service Locator，无 DI 框架；`FullImageViewerScreen` 与 `SettingsScreen` 直接使用 repository / `DataMigrationManager`，未走 ViewModel。
 - Agnes AI、Sub2API 与图像编辑路径不支持反向提示词。模型清单已持久化缓存并支持手动从上游刷新，但**尺寸表与模型族判断仍是硬编码**：新拉到的模型或自定义模型一律回退到默认尺寸档位；上游模型按 id 前缀过滤，若上游改名或代理第三方图像模型，需要调整 `isImageModelId()` 或手动添加自定义模型。

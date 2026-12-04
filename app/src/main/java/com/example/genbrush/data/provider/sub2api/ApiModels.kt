@@ -46,3 +46,19 @@ data class ApiError(
     val type: String? = null,
     val code: String? = null
 )
+
+/** Sub2API 自有异步图片任务（非标准 OpenAI Images API）。 */
+data class AsyncTaskResponse(
+    val id: String? = null,
+    val task_id: String? = null,
+    val `object`: String? = null,
+    val status: String? = null,
+    val created_at: Long? = null,
+    val completed_at: Long? = null,
+    val expires_at: Long? = null,
+    val poll_url: String? = null,
+    val http_status: Int? = null,
+    val image_url: String? = null,
+    val result: ImageApiResponse? = null,
+    val error: ApiError? = null
+)

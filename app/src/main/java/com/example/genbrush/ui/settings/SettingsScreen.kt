@@ -59,6 +59,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -92,6 +93,7 @@ import com.example.genbrush.data.local.DataMigrationManager
 import com.example.genbrush.data.local.ModelCapability
 import com.example.genbrush.data.local.ModelCatalogRules
 import com.example.genbrush.data.local.PreferencesManager
+import com.example.genbrush.data.provider.AsyncCapability
 import com.example.genbrush.data.provider.ProviderDefinition
 import com.example.genbrush.ui.components.AspectRatioSizeSheet
 import com.example.genbrush.ui.components.ModelPickerSheet
@@ -101,6 +103,8 @@ import com.example.genbrush.ui.localization.LocalStrings
 import com.example.genbrush.ui.theme.studioColors
 import com.example.genbrush.ui.theme.tabular
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -339,6 +343,17 @@ fun SettingsScreen(
                             viewModel.saveApiKey()
                         }
                     )
+
+                    if (state.supportsAsyncDetection) {
+                        SettingsInsetDivider()
+                        AsyncCapabilityRow(
+                            capability = state.asyncCapability,
+                            isChecking = state.isDetectingAsync,
+                            message = state.asyncDetectionMessage,
+                            checkedAt = state.asyncCheckedAt,
+                            onRefresh = viewModel::refreshAsyncCapability
+                        )
+                    }
 
                     SettingsInsetDivider()
 
@@ -1247,6 +1262,64 @@ private fun LanguagePickerSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AsyncCapabilityRow(
+    capability: AsyncCapability,
+    isChecking: Boolean,
+    message: String?,
+    checkedAt: Long,
+    onRefresh: () -> Unit
+) {
+    val s = LocalStrings.current
+    val studioColors = MaterialTheme.studioColors
+    val resolvedMessage = message ?: when (capability) {
+        AsyncCapability.SUPPORTED -> s.settingsAsyncSupported
+        AsyncCapability.UNSUPPORTED -> s.settingsAsyncUnsupported
+        AsyncCapability.UNKNOWN -> s.settingsAsyncUnknown
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = s.settingsAsyncTitle,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (isChecking) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                TextButton(onClick = onRefresh) { Text(s.settingsAsyncRefresh) }
+            }
+        }
+        Text(
+            text = if (isChecking) s.settingsAsyncChecking else resolvedMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (capability == AsyncCapability.SUPPORTED) {
+                studioColors.success
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+        if (checkedAt > 0L && !isChecking) {
+            Text(
+                text = s.settingsAsyncCheckedAt.format(
+                    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(checkedAt))
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

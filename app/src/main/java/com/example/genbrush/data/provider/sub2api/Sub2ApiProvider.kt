@@ -1,9 +1,13 @@
 package com.example.genbrush.data.provider.sub2api
 
+import com.example.genbrush.data.provider.AsyncImageProvider
 import com.example.genbrush.data.provider.ImageEditRequest
 import com.example.genbrush.data.provider.ImageProvider
 import com.example.genbrush.data.provider.ProviderCredentials
 import com.example.genbrush.data.provider.ProviderImage
+import com.example.genbrush.data.provider.RemoteTaskResult
+import com.example.genbrush.data.provider.RemoteTaskStatus
+import com.example.genbrush.data.provider.RemoteTaskSubmission
 import com.example.genbrush.data.provider.SizeOption
 import com.example.genbrush.data.provider.TextToImageRequest
 import okio.ByteString.Companion.decodeBase64
@@ -14,9 +18,64 @@ import okio.ByteString.Companion.decodeBase64
  * 响应优先取 b64_json（GPT Image 默认），其次取 url（部分中转站的变体）。
  * OpenAI Images API 无负面提示词参数，negativePrompt 不发送。
  */
-class Sub2ApiProvider(private val api: Sub2ApiApi) : ImageProvider {
+class Sub2ApiProvider(private val api: Sub2ApiApi) : ImageProvider, AsyncImageProvider {
 
     override val definition = Sub2ApiDefinition.definition
+
+    // 是否使用异步由任务协调器读取配置阶段检测结果；这里只声明接口本身支持两类请求。
+    override fun supportsAsyncTextToImage(request: TextToImageRequest): Boolean = true
+
+    override fun supportsAsyncImageEdit(request: ImageEditRequest): Boolean = true
+
+    override suspend fun submitTextToImage(
+        credentials: ProviderCredentials,
+        request: TextToImageRequest
+    ): Result<RemoteTaskSubmission> = api.submitAsyncGeneration(
+        credentials.apiKey,
+        credentials.baseUrl,
+        GenerationRequest(
+            model = request.model,
+            prompt = request.prompt,
+            size = Sub2ApiDefinition.apiSize(request.size)
+        )
+    ).map { it.toSubmission() }
+
+    override suspend fun submitImageEdit(
+        credentials: ProviderCredentials,
+        request: ImageEditRequest
+    ): Result<RemoteTaskSubmission> = api.submitAsyncEdit(
+        credentials.apiKey,
+        credentials.baseUrl,
+        ImageEditRequest(
+            model = request.model,
+            prompt = request.prompt,
+            size = Sub2ApiDefinition.apiSize(request.size),
+            imageDataUri = request.imageDataUri
+        )
+    ).map { it.toSubmission() }
+
+    override suspend fun queryTask(
+        credentials: ProviderCredentials,
+        taskId: String
+    ): Result<RemoteTaskResult> = api.getAsyncTask(credentials.apiKey, credentials.baseUrl, taskId).map { response ->
+        when (response.status) {
+            "completed" -> RemoteTaskResult(
+                RemoteTaskStatus.SUCCEEDED,
+                image = response.result?.toProviderImage()
+                    ?: response.image_url?.let { ProviderImage.Remote(it) }
+                    ?: throw Exception("响应中未包含图片")
+            )
+            "failed" -> RemoteTaskResult(
+                RemoteTaskStatus.FAILED,
+                message = response.error?.message ?: "异步图片任务失败"
+            )
+            "processing" -> RemoteTaskResult(RemoteTaskStatus.PROCESSING)
+            else -> RemoteTaskResult(
+                RemoteTaskStatus.UNKNOWN,
+                message = response.error?.message ?: "未知异步任务状态"
+            )
+        }
+    }
 
     override suspend fun generateTextToImage(
         credentials: ProviderCredentials,
@@ -53,6 +112,12 @@ class Sub2ApiProvider(private val api: Sub2ApiApi) : ImageProvider {
             ids.filter { Sub2ApiDefinition.isImageModelId(it) }
         }
 }
+
+private fun AsyncTaskResponse.toSubmission() = RemoteTaskSubmission(
+    taskId = task_id ?: id ?: throw Exception("异步任务响应中没有 task_id"),
+    pollIntervalMillis = 3_000L,
+    expiresAtMillis = expires_at?.times(1_000L)
+)
 
 private fun ImageApiResponse.toProviderImage(): ProviderImage {
     val item = data?.firstOrNull()

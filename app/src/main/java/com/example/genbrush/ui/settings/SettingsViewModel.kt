@@ -9,10 +9,13 @@ import com.example.genbrush.data.local.ModelCatalogRules
 import com.example.genbrush.data.local.ModelSeed
 import com.example.genbrush.data.local.PreferencesManager
 import com.example.genbrush.data.provider.BaseUrlRules
+import com.example.genbrush.data.provider.AsyncCapability
 import com.example.genbrush.data.provider.ProviderCredentials
 import com.example.genbrush.data.provider.ProviderDefinition
 import com.example.genbrush.data.provider.ProviderRegistry
 import com.example.genbrush.data.provider.SizeOption
+import com.example.genbrush.data.provider.sub2api.Sub2ApiDefinition
+import com.example.genbrush.data.repository.GenerationTaskManager
 import com.example.genbrush.ui.common.mapError
 import com.example.genbrush.ui.localization.resolveAppStrings
 import kotlinx.coroutines.CancellationException
@@ -41,6 +44,13 @@ data class SettingsState(
     val supportsModelListing: Boolean = false,
     val saveSuccess: Boolean = false,
 
+    // Sub2API 异步能力：配置保存时检测，生成时直接消费缓存
+    val supportsAsyncDetection: Boolean = false,
+    val asyncCapability: AsyncCapability = AsyncCapability.UNKNOWN,
+    val isDetectingAsync: Boolean = false,
+    val asyncDetectionMessage: String? = null,
+    val asyncCheckedAt: Long = 0L,
+
     // 模型清单缓存：设置页编辑，生成页只读；改动即时写入加密偏好
     val modelCatalog: ModelCatalog = ModelCatalog(),
     val customGenModelInput: String = "",
@@ -61,7 +71,8 @@ data class SettingsState(
 
 class SettingsViewModel(
     private val prefs: PreferencesManager,
-    private val registry: ProviderRegistry
+    private val registry: ProviderRegistry,
+    private val taskManager: GenerationTaskManager
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsState())
@@ -98,6 +109,7 @@ class SettingsViewModel(
                 saveSuccess = true
             )
         }
+        if (current.providerId == Sub2ApiDefinition.ID) refreshAsyncCapability()
     }
 
     fun consumeSaveSuccess() {
@@ -144,7 +156,51 @@ class SettingsViewModel(
                 saveSuccess = true
             )
         }
+        if (current.providerId == Sub2ApiDefinition.ID) refreshAsyncCapability()
         return true
+    }
+
+    /** 配置保存与手动刷新共用；检测不会提交有效生图请求。 */
+    fun refreshAsyncCapability() {
+        if (_state.value.providerId != Sub2ApiDefinition.ID || _state.value.isDetectingAsync) return
+        _state.update { it.copy(isDetectingAsync = true, asyncDetectionMessage = null) }
+        viewModelScope.launch {
+            try {
+                if (_state.value.apiKeyDirty) saveApiKey()
+                if (_state.value.baseUrlDirty && !saveBaseUrl()) {
+                    _state.update { it.copy(isDetectingAsync = false) }
+                    return@launch
+                }
+                val detectingProvider = _state.value.providerId
+                val detection = taskManager.detectSub2ApiCapability()
+                if (_state.value.providerId != detectingProvider) return@launch
+                val s = resolveAppStrings(prefs.language)
+                _state.update {
+                    it.copy(
+                        asyncCapability = detection.capability,
+                        isDetectingAsync = false,
+                        asyncDetectionMessage = when (detection.capability) {
+                            AsyncCapability.SUPPORTED -> s.settingsAsyncSupported
+                            AsyncCapability.UNSUPPORTED -> s.settingsAsyncUnsupported
+                            AsyncCapability.UNKNOWN -> s.settingsAsyncUnknown +
+                                (detection.message?.let { " ($it)" } ?: "")
+                        },
+                        asyncCheckedAt = System.currentTimeMillis()
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        isDetectingAsync = false,
+                        asyncCapability = AsyncCapability.UNKNOWN,
+                        asyncDetectionMessage = resolveAppStrings(prefs.language).settingsAsyncUnknown +
+                            " (${e.message})"
+                    )
+                }
+            }
+        }
     }
 
     fun selectModel(model: String) {
@@ -451,6 +507,11 @@ class SettingsViewModel(
                 configuredProviderIds = computeConfiguredProviders(),
                 supportsImageEdit = definition.supportsImageEdit,
                 supportsModelListing = definition.supportsModelListing,
+                supportsAsyncDetection = resolvedId == Sub2ApiDefinition.ID,
+                asyncCapability = prefs.asyncCapability(resolvedId),
+                isDetectingAsync = false,
+                asyncDetectionMessage = null,
+                asyncCheckedAt = prefs.asyncCapabilityCheckedAt(resolvedId),
                 modelCatalog = catalog,
                 modelManageError = null,
                 modelRefreshMessage = null,
@@ -473,11 +534,11 @@ class SettingsViewModel(
     }
 
     companion object {
-        fun factory(prefs: PreferencesManager, registry: ProviderRegistry) =
+        fun factory(prefs: PreferencesManager, registry: ProviderRegistry, taskManager: GenerationTaskManager) =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return SettingsViewModel(prefs, registry) as T
+                    return SettingsViewModel(prefs, registry, taskManager) as T
                 }
             }
     }

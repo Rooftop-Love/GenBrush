@@ -8,6 +8,8 @@ import com.example.genbrush.data.local.AppLogStore
 import com.example.genbrush.data.local.ImageEntry
 import com.example.genbrush.data.local.ImageStore
 import com.example.genbrush.data.local.PreferencesManager
+import com.example.genbrush.data.provider.ProviderCredentials
+import com.example.genbrush.data.provider.ProviderImage
 import com.example.genbrush.data.provider.ProviderRegistry
 import com.example.genbrush.data.provider.TextToImageRequest
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +23,8 @@ import java.io.ByteArrayOutputStream
 class GenerationRepository(
     private val registry: ProviderRegistry,
     private val imageStore: ImageStore,
-    private val prefs: PreferencesManager
+    private val prefs: PreferencesManager,
+    private val appContext: Context
 ) : GenerationPreferences {
 
     override val providerId: String
@@ -58,14 +61,16 @@ class GenerationRepository(
         prompt: String,
         negativePrompt: String,
         model: String,
-        size: String
+        size: String,
+        providerId: String = prefs.providerId
     ): Result<ImageEntry> = core.textToImage(
         TextToImageRequest(
             prompt = prompt,
             negativePrompt = negativePrompt,
             model = model,
             size = size
-        )
+        ),
+        requestedProviderId = providerId
     )
 
     suspend fun generateImageEdit(
@@ -73,14 +78,47 @@ class GenerationRepository(
         prompt: String,
         model: String,
         size: String,
-        context: Context
+        context: Context,
+        providerId: String = prefs.providerId
     ): Result<ImageEntry> = core.imageEdit(
         prompt = prompt,
         model = model,
         size = size,
         imageScheme = imageUri.scheme.orEmpty(),
-        imageDataUri = { "data:image/jpeg;base64," + encodeImageToBase64(imageUri, context) }
+        imageDataUri = { "data:image/jpeg;base64," + encodeImageToBase64(imageUri, context) },
+        requestedProviderId = providerId
     )
+
+    suspend fun persistProviderImage(
+        image: ProviderImage,
+        prompt: String,
+        model: String,
+        size: String,
+        negativePrompt: String,
+        type: String,
+        entryId: String? = null,
+        fileName: String? = null
+    ): Result<ImageEntry> = core.saveProviderImage(
+        image, prompt, model, size, negativePrompt, type, entryId, fileName
+    )
+
+    /** 图生图异步提交前生成 Data URI；输入文件由任务协调器提前复制到应用私有目录。 */
+    suspend fun encodeImageToDataUri(imageUri: Uri): String = encodeImageToBase64(imageUri, appContext)
+
+    /** 按任务快照解析凭据；Base URL 优先使用提交时地址，避免配置修改后查询错服务。 */
+    fun taskCredentials(providerId: String, baseUrl: String? = null): ProviderCredentials? {
+        val definition = registry.resolve(providerId).definition
+        val effectiveBaseUrl = if (definition.requiresBaseUrl) {
+            baseUrl?.takeIf { it.isNotBlank() } ?: prefs.providerBaseUrl(providerId).trim()
+        } else {
+            ""
+        }
+        if (definition.requiresBaseUrl && effectiveBaseUrl.isBlank()) return null
+        return ProviderCredentials(
+            apiKey = prefs.providerApiKey(providerId),
+            baseUrl = effectiveBaseUrl
+        )
+    }
 
     // ==================== 画廊 ====================
 

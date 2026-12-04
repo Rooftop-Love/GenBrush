@@ -130,52 +130,68 @@ class DashScopeApi(
         }
     }
 
-    suspend fun pollTaskStatus(
+    /** 查询一次任务；失败通过 Result 返回，便于任务协调器区分临时错误与终态。 */
+    suspend fun getTaskStatus(
         apiKey: String,
         taskId: String
     ): Result<TaskStatusResponse> = withContext(Dispatchers.IO) {
         try {
-            var attempts = 0
-            val maxAttempts = 120 // max 10 minutes at 5s intervals
+            val httpRequest = Request.Builder()
+                .url("$TASK_ENDPOINT/$taskId")
+                .get()
+                .addHeader("Authorization", "Bearer $apiKey")
+                .build()
 
-            while (attempts < maxAttempts) {
-                delay(5000)
-                attempts++
+            val response = client.executeCancellable(httpRequest)
+            val body = response.body?.string()
+                ?: return@withContext Result.failure(Exception("响应内容为空"))
 
-                val httpRequest = Request.Builder()
-                    .url("$TASK_ENDPOINT/$taskId")
-                    .get()
-                    .addHeader("Authorization", "Bearer $apiKey")
-                    .build()
-
-                val response = client.executeCancellable(httpRequest)
-                val body = response.body?.string() ?: continue
-
-                if (!response.isSuccessful) continue
-
-                val statusResponse = gson.fromJson(body, TaskStatusResponse::class.java)
-
-                when (statusResponse.output?.task_status) {
-                    "SUCCEEDED" -> return@withContext Result.success(statusResponse)
-                    "FAILED" -> return@withContext Result.failure(
-                        DashScopeException(
-                            statusResponse.code ?: "TASK_FAILED",
-                            statusResponse.message ?: statusResponse.output?.task_status ?: "任务失败"
-                        )
-                    )
-                    "CANCELED" -> return@withContext Result.failure(
-                        Exception("任务已取消")
-                    )
-                    // PENDING, RUNNING -> continue polling
-                }
+            if (!response.isSuccessful) {
+                return@withContext Result.failure(
+                    DashScopeException("HTTP_${response.code}", body.take(500))
+                )
             }
 
-            Result.failure(Exception("任务超时，请稍后重试"))
+            val statusResponse = gson.fromJson(body, TaskStatusResponse::class.java)
+            if (!statusResponse.code.isNullOrBlank()) {
+                return@withContext Result.failure(
+                    DashScopeException(statusResponse.code!!, statusResponse.message ?: "任务查询失败")
+                )
+            }
+            Result.success(statusResponse)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** 兼容旧调用路径的一次性提交 + 轮询；持久化任务由 AsyncImageProvider 路径处理。 */
+    suspend fun pollTaskStatus(
+        apiKey: String,
+        taskId: String
+    ): Result<TaskStatusResponse> {
+        var attempts = 0
+        val maxAttempts = 120 // max 10 minutes at 5s intervals
+
+        while (attempts < maxAttempts) {
+            delay(5000)
+            attempts++
+            val result = getTaskStatus(apiKey, taskId)
+            val statusResponse = result.getOrElse { return result }
+            when (statusResponse.output?.task_status) {
+                "SUCCEEDED" -> return Result.success(statusResponse)
+                "FAILED" -> return Result.failure(
+                    DashScopeException(
+                        statusResponse.code ?: "TASK_FAILED",
+                        statusResponse.message ?: statusResponse.output?.task_status ?: "任务失败"
+                    )
+                )
+                "CANCELED" -> return Result.failure(Exception("任务已取消"))
+                // PENDING, RUNNING -> continue polling
+            }
+        }
+        return Result.failure(Exception("任务超时，请稍后重试"))
     }
 
     companion object {

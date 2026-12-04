@@ -1,6 +1,8 @@
 package com.example.genbrush
 
+import com.example.genbrush.data.provider.AsyncCapability
 import com.example.genbrush.data.provider.sub2api.ApiError
+import com.example.genbrush.data.provider.sub2api.AsyncTaskResponse
 import com.example.genbrush.data.provider.sub2api.GenerationRequest
 import com.example.genbrush.data.provider.sub2api.ImageApiResponse
 import com.example.genbrush.data.provider.sub2api.ImageEditRequest
@@ -169,5 +171,61 @@ class Sub2ApiTest {
         val jpeg = api.decodeDataUri("data:image/jpeg;base64,/9j/4AAQ")
         assertEquals("jpg", jpeg?.extension)
         assertEquals("image/jpeg", jpeg?.mediaType)
+    }
+
+    @Test
+    fun `异步能力探测只在已知参数错误时判定支持`() {
+        assertEquals(
+            AsyncCapability.SUPPORTED,
+            Sub2ApiApi.classifyAsyncProbe(400, ApiError(message = "Request body is empty")).capability
+        )
+        assertEquals(
+            AsyncCapability.UNKNOWN,
+            Sub2ApiApi.classifyAsyncProbe(400, ApiError(message = "bad gateway")).capability
+        )
+    }
+
+    @Test
+    fun `异步能力探测区分未支持与凭据未知`() {
+        assertEquals(
+            AsyncCapability.UNSUPPORTED,
+            Sub2ApiApi.classifyAsyncProbe(404, ApiError(message = "async image tasks are not enabled")).capability
+        )
+        assertEquals(
+            AsyncCapability.UNKNOWN,
+            Sub2ApiApi.classifyAsyncProbe(401, ApiError(message = "invalid api key")).capability
+        )
+        assertEquals(
+            AsyncCapability.UNKNOWN,
+            Sub2ApiApi.classifyAsyncProbe(503, ApiError(message = "unavailable")).capability
+        )
+    }
+
+    @Test
+    fun `HTTP 200 的 failed 任务终态不被当成传输错误`() {
+        val result = Sub2ApiApi(OkHttpClient(), gson).parseAsyncResponse(
+            200,
+            """{"task_id":"imgtask_failed","status":"failed","http_status":502,
+                "error":{"type":"api_error","message":"Upstream request failed"}}"""
+        )
+        assertTrue(result.isSuccess)
+        assertEquals("failed", result.getOrThrow().status)
+        assertEquals("Upstream request failed", result.getOrThrow().error?.message)
+    }
+
+    @Test
+    fun `异步任务响应解析任务 ID 与对象存储结果`() {
+        val response = gson.fromJson(
+            """{"id":"imgtask_1","task_id":"imgtask_1","object":"image.generation.task",
+                "status":"completed","created_at":100,"completed_at":110,"expires_at":200,
+                "image_url":"https://storage.example.com/a.png",
+                "result":{"created":110,"data":[{"url":"https://storage.example.com/a.png"}]}}""",
+            AsyncTaskResponse::class.java
+        )
+        assertEquals("imgtask_1", response.task_id)
+        assertEquals("completed", response.status)
+        assertEquals(200L, response.expires_at)
+        assertEquals("https://storage.example.com/a.png", response.image_url)
+        assertEquals("https://storage.example.com/a.png", response.result?.data?.single()?.url)
     }
 }

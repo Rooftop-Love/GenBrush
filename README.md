@@ -6,10 +6,11 @@ AI 图像生成与编辑 Android 应用，基于 Jetpack Compose 构建。采用
 
 ## Features
 
+- **生成任务与断点恢复** — 提交前持久化任务；DashScope Wan 与支持异步的 Sub2API 可在重启后继续查询并取回结果，同步任务保留历史并明确标记“结果未知”，不会盲目重复提交
 - **文生图** — 提示词 + 反向提示词，可选模型与尺寸；生成过程可随时停止，并显示已耗时
 - **图像编辑** — 从相册选图，用提示词进行 AI 编辑
 - **多提供商架构** — 设置页切换 DashScope / Agnes AI / Sub2API 中转，配置按提供商隔离；新增提供商只需实现接口并注册
-- **OpenAI 兼容中转** — 填写 Sub2API 等网关的 Base URL 与 Key 即可使用 `gpt-image-2` 等模型，走标准 `/images/generations`（文生图）与 `/images/edits`（图生图）
+- **OpenAI 兼容中转** — 填写 Sub2API 等网关的 Base URL 与 Key 即可使用 `gpt-image-2` 等模型，走标准 `/images/generations`（文生图）与 `/images/edits`（图生图）；保存配置时检测 Sub2API 异步能力，也支持手动重新检测，支持异步的部署可使用 `/async` 任务与结果查询
 - **模型清单** — 每个提供商一份本地缓存的模型清单；可手动从上游拉取可用模型，勾选即控制生成/编辑页显示，并支持自定义模型增删
 - **相册** — 搜索、类型筛选、排序、收藏、多选批量删除/收藏、保存到系统相册
 - **图片详情** — 全屏翻页与缩放、保存/分享/删除、复制提示词、基于原图重新生成或继续编辑
@@ -98,12 +99,13 @@ app/src/main/java/com/example/genbrush/
 ├── MainActivity.kt                 # 入口 Activity（Compose setContent + 全局语言流）
 ├── data/
 │   ├── local/
-│   │   ├── db/                     # Room：AppDatabase / ImageDao / ImageEntity
+│   │   ├── db/                     # Room：图片与生成任务 DAO / Entity / 迁移
 │   │   ├── AppLogStore.kt          # 512KB 滚动诊断日志（脱敏 + 导出）
 │   │   ├── DataMigrationManager.kt # ZIP 导入导出
 │   │   ├── ImageSaver.kt           # 保存到系统相册（OOM 保护）
 │   │   ├── ImageStore.kt           # 图片文件 + Room 封装 + 旧 JSON 迁移
 │   │   ├── ModelCatalog.kt         # 模型清单缓存、合并规则与 JSON 编解码（纯 Kotlin）
+│   │   ├── GenerationTaskStore.kt # 持久化生成任务、状态观察与恢复查询
 │   │   ├── PreferenceKeys.kt       # 配置键名、旧键回退与导入合并规则
 │   │   └── PreferencesManager.kt   # 加密偏好（provider_id 与按提供商命名空间的配置）
 │   ├── network/
@@ -118,15 +120,17 @@ app/src/main/java/com/example/genbrush/
 │   │   ├── dashscope/              # DashScope：qwen 同步 / wan 异步轮询
 │   │   ├── agnes/                  # Agnes AI：OpenAI 兼容 images API
 │   │   └── sub2api/                # Sub2API 等中转：用户配置 Base URL 的 OpenAI Images API
-│   └── repository/
+│   ├── repository/
 │       ├── GenerationCore.kt        # 纯 Kotlin 生成编排（可 JVM 单测）
-│       └── GenerationRepository.kt  # Android 依赖适配、输入图编码
+│       ├── GenerationRepository.kt  # Android 依赖适配、输入图编码
+│       └── GenerationTaskManager.kt # 应用级任务执行、持久化与重启恢复
 └── ui/
     ├── common/                     # ErrorMapper（错误本地化映射）
     ├── components/                 # ModelPickerSheet、AspectRatioSizeSheet、画布占位/结果/错误卡片
     ├── gallery/                    # 瀑布流相册、GalleryViewModel、全屏沉浸查看器
     ├── imageedit/                  # 图像编辑界面与 ViewModel
     ├── texttoimage/                # 文生图界面与 ViewModel
+    ├── tasks/                      # 持久化生成任务中心、状态与结果查看
     ├── settings/                   # 分组设置、独立模型管理页、迁移与日志导出
     ├── localization/               # AppStrings（ZH/EN）与 LocalStrings
     ├── navigation/                 # 极简底栏导航、模型管理与图片详情路由
@@ -143,7 +147,7 @@ app/src/main/java/com/example/genbrush/
 
 设置页的提供商选择器会自动列出新注册项；API Key、服务地址（`base_url_<id>`，仅需要时）、默认模型/尺寸与模型清单缓存（`catalog_<id>`）均按 `definition.id` 命名空间隔离存储。清单首次由预置模型播种，之后只由设置页的开关和「从上游获取模型」按钮更新。
 
-`./gradlew test` 运行 JVM 单元测试，覆盖 API 数据模型与尺寸参数转换、Base URL 校验、画幅解析、错误映射、日志脱敏、配置迁移、模型清单合并规则与生成编排（11 个测试类 / 83 个用例）。
+`./gradlew test` 运行 JVM 单元测试，覆盖 API 数据模型与尺寸参数转换、Base URL 校验、画幅解析、错误映射、日志脱敏、配置迁移、模型清单合并规则、生成编排与持久化任务恢复规则（12 个测试类 / 91 个用例）。
 
 ## Testing
 

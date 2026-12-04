@@ -44,8 +44,11 @@ class GenerationCore(
     private val createFileName: (String) -> String
 ) {
 
-    suspend fun textToImage(request: TextToImageRequest): Result<ImageEntry> {
-        val provider = registry.resolve(prefs.providerId)
+    suspend fun textToImage(
+        request: TextToImageRequest,
+        requestedProviderId: String = prefs.providerId
+    ): Result<ImageEntry> {
+        val provider = registry.resolve(requestedProviderId)
         val providerId = provider.definition.id
         log.info(
             "Generation start type=text_to_image provider=$providerId model=${request.model} " +
@@ -102,9 +105,10 @@ class GenerationCore(
         model: String,
         size: String,
         imageScheme: String,
+        requestedProviderId: String = prefs.providerId,
         imageDataUri: suspend () -> String
     ): Result<ImageEntry> {
-        val provider = registry.resolve(prefs.providerId)
+        val provider = registry.resolve(requestedProviderId)
         val providerId = provider.definition.id
         log.info(
             "Generation start type=image_edit provider=$providerId model=$model size=$size " +
@@ -166,16 +170,31 @@ class GenerationCore(
         return ProviderCredentials(apiKey = prefs.apiKey(providerId), baseUrl = baseUrl)
     }
 
+    /** 供异步任务恢复路径复用：远端结果已经取回时，仍走统一落盘逻辑。 */
+    suspend fun saveProviderImage(
+        image: ProviderImage,
+        prompt: String,
+        model: String,
+        size: String,
+        negativePrompt: String,
+        type: String,
+        entryId: String? = null,
+        fileName: String? = null
+    ): Result<ImageEntry> = saveImage(image, prompt, model, size, negativePrompt, type, entryId, fileName)
+
     private suspend fun saveImage(
         image: ProviderImage,
         prompt: String,
         model: String,
         size: String,
         negativePrompt: String,
-        type: String
+        type: String,
+        entryId: String? = null,
+        fileName: String? = null
     ): Result<ImageEntry> = try {
         val entry = ImageEntry(
-            fileName = createFileName(type),
+            id = entryId ?: java.util.UUID.randomUUID().toString(),
+            fileName = fileName ?: createFileName(type),
             prompt = prompt,
             model = model,
             type = type,

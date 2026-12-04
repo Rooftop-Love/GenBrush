@@ -25,6 +25,8 @@ object PreferenceKeys {
 
     /** 模型清单缓存的键前缀；清单本身是 JSON，取代旧的 disabled_* / custom_* 作为唯一数据源。 */
     const val PREFIX_CATALOG = "catalog_"
+    const val PREFIX_ASYNC_CAPABILITY = "async_capability_"
+    const val PREFIX_ASYNC_CAPABILITY_CHECKED = "async_capability_checked_"
 
     const val DEFAULT_PROVIDER_ID = "dashscope"
 
@@ -37,6 +39,8 @@ object PreferenceKeys {
     fun customGenModelsKey(providerId: String) = "custom_gen_models_$providerId"
     fun customEditModelsKey(providerId: String) = "custom_edit_models_$providerId"
     fun catalogKey(providerId: String) = "$PREFIX_CATALOG$providerId"
+    fun asyncCapabilityKey(providerId: String) = "$PREFIX_ASYNC_CAPABILITY$providerId"
+    fun asyncCapabilityCheckedKey(providerId: String) = "$PREFIX_ASYNC_CAPABILITY_CHECKED$providerId"
 
     private val SCOPED_PREFIXES = listOf(
         "api_key_",
@@ -47,7 +51,9 @@ object PreferenceKeys {
         "disabled_edit_models_",
         "custom_gen_models_",
         "custom_edit_models_",
-        PREFIX_CATALOG
+        PREFIX_CATALOG,
+        PREFIX_ASYNC_CAPABILITY,
+        PREFIX_ASYNC_CAPABILITY_CHECKED
     )
 
     /** 是否属于「按提供商命名空间存储」的键（导出/导入时需要单独处理）。 */
