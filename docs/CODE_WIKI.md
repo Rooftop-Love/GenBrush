@@ -1,6 +1,6 @@
 # GenBrush Code Wiki
 
-> 面向 v1.4 代码状态的结构化代码地图：模块职责、关键类型、数据流、构建与约定。
+> 面向 v1.5 代码状态的结构化代码地图：模块职责、关键类型、数据流、构建与约定。
 >
 > **事实源**：`CLAUDE.md` 描述项目结构与开发约定，`README.md` 面向使用者，本文是详细版。三者冲突时以 `CLAUDE.md` 为准。
 >
@@ -27,11 +27,11 @@
 |---|---|
 | 应用 / 包名 | GenBrush / `com.example.genbrush` |
 | Gradle 模块 | 单模块 `:app` |
-| 当前版本 | 1.4（versionCode 5，2026-11-22 发布 GitHub Release `v1.4`） |
+| 当前版本 | 1.5（versionCode 6，2026-12-04 发布 GitHub Release `v1.5`） |
 | 语言 / 字节码 | Kotlin 2.2.10 / Java 11 |
 | UI | Jetpack Compose + Material 3（BOM 2026.02.01） |
 | 架构 | MVVM + Repository + Provider 抽象，手写依赖装配 |
-| 源码规模 | 约 8,400 行 Kotlin（59 个 `.kt`，含测试） |
+| 源码规模 | 约 1.55 万行 Kotlin（78 个 `.kt`，含测试） |
 | SDK | min 24 / target 36 / compile 36 |
 | 构建 | Gradle 9.4.1（Kotlin DSL）+ AGP 9.2.1 + KSP 2.3.6，JDK 17+ |
 
@@ -257,8 +257,8 @@ Application 创建任务协调器后扫描活动任务：持有远端 ID 的异�
 - `settings.gradle.kts` 在非 CI 环境启用阿里云 Maven 镜像；`FAIL_ON_PROJECT_REPOS` 强制集中管理仓库。
 - 依赖版本集中在 `gradle/libs.versions.toml`，Compose 由 BOM 统一；Java 11 兼容；`buildConfig = true`、`compose = true`。
 - **签名**：版本库不含任何凭据。`app/build.gradle.kts` 从 Gradle property 或环境变量读取 `SIGNING_STORE_PASSWORD` / `SIGNING_KEY_PASSWORD` / `SIGNING_KEY_ALIAS`，仅在项目根目录存在 `genbrush-release.jks` 且密码可用时创建 release signing config。缺失时构建不报错，release 输出 `app-release-unsigned.apk`。本地凭据放 `~/.gradle/gradle.properties` 或 `-P`；CI 由 secrets 注入。
-- **CI**：`android.yml` 在 push / PR 执行 `assembleDebug` + `test` + `lintDebug` 并上传 debug APK；`release.yml` 在 `v*` tag 时校验签名 secrets、恢复 keystore、构建 release 并发布 GitHub Release。`v1.1` / `v1.2` / `v1.3` / `v1.4` tag 均在；v1.2 于 2026-11-07、v1.3 于 2026-11-09、v1.4 于 2026-11-22 发布（asset 均为 `app-release.apk`，V2 签名）。
-- **签名证书轮换**：v1.2 使用 2026-11-07 轮换后的新证书，与 v1.1 不同，v1.1 用户无法覆盖升级，需卸载重装；v1.3 与 v1.4 沿用 v1.2 证书，v1.2/v1.3 用户可直接覆盖安装。
+- **CI**：`android.yml` 在 push / PR 执行 `assembleDebug` + `test` + `lintDebug` 并上传 debug APK；`release.yml` 在 `v*` tag 时校验签名 secrets、恢复 keystore、构建 release 并发布 GitHub Release。`v1.1` / `v1.2` / `v1.3` / `v1.4` / `v1.5` tag 均在；v1.2 于 2026-11-07、v1.3 于 2026-11-09、v1.4 于 2026-11-22、v1.5 于 2026-12-04 发布（asset 均为 `app-release.apk`，V2 签名）。
+- **签名证书轮换**：v1.2 使用 2026-11-07 轮换后的新证书，与 v1.1 不同，v1.1 用户无法覆盖升级，需卸载重装；v1.3 / v1.4 / v1.5 沿用 v1.2 证书，v1.2 及以上用户可直接覆盖安装。
 - CI 已运行 `lintDebug`（error 阻断构建，warning 不阻断）；未配置 ktlint / detekt，`CONTRIBUTING.md` 已改为实际存在的命令。
 
 ## 9. 约定与已知限制
@@ -275,7 +275,7 @@ Application 创建任务协调器后扫描活动任务：持有远端 ID 的异�
 - 依赖装配为手写 Service Locator，无 DI 框架；`FullImageViewerScreen` 与 `SettingsScreen` 直接使用 repository / `DataMigrationManager`，未走 ViewModel。
 - Agnes AI、Sub2API 与图像编辑路径不支持反向提示词。模型清单已持久化缓存并支持手动从上游刷新，但**尺寸表与模型族判断仍是硬编码**：新拉到的模型或自定义模型一律回退到默认尺寸档位；上游模型按 id 前缀过滤，若上游改名或代理第三方图像模型，需要调整 `isImageModelId()` 或手动添加自定义模型。
 - Sub2API 的 OAuth 订阅链路可能不严格按请求的 `size` 出图（上游对带显式 model/size 的请求有路由限制），接口返回 200 只代表请求成功；应用不额外校验返回图片的实际尺寸。
-- JVM 测试覆盖 API DTO、尺寸参数、错误映射、日志脱敏，以及 `PreferenceKeys` 的配置迁移、`ModelCatalog` 的清单规则与 `GenerationCore` 的生成编排；Room、ViewModel 与 UI 仍无自动化测试，`androidTest` 仍是模板。
+- JVM 测试覆盖 API DTO、尺寸参数、错误映射、日志脱敏，以及 `PreferenceKeys` 的配置迁移、`ModelCatalog` 的清单规则、`GenerationCore` 的生成编排与 `GenerationTask` 的恢复规则；Room DAO、ViewModel 与 UI 仍无自动化测试，`androidTest` 仍是模板。
 
 ## 10. 版本历史
 
@@ -284,4 +284,5 @@ Application 创建任务协调器后扫描活动任务：持有远端 ID 的异�
 | v1.1 及更早 | DashScope + SD WebUI 双后端，LoRA 选择器，`data/remote/` 远程层，`backend_type` 配置 |
 | v1.2 | 移除 SD WebUI / LoRA；引入 `ImageProvider` / `ProviderDefinition` / `ProviderRegistry`；新增 Agnes AI；配置按提供商命名空间化并兼容旧键；新增诊断日志、可取消生成、qwen-image-3.0 支持、发布签名与 CI；版本号 1.2 / versionCode 3，2026-11-07 打 tag 并发布 GitHub Release（签名证书已轮换） |
 | v1.3 | 引入持久化模型清单 `ModelCatalog`（按提供商命名空间、旧配置迁移、升级只补新增内置项）；两家 provider 接入 OpenAI 兼容 `GET /models`，设置页手动刷新并只合并新增的上游图像模型；模型开关与自定义增删即时写盘并联动生成页；移除生成页自动拉取与配置变化重置选中模型；`saveProviderSettings()` 合并配置写入；设置页版本号改由 `BuildConfig.APP_VERSION` 单一来源驱动；新增 `ModelCatalogTest`（13 例，共 8 个测试类 / 59 用例）；版本号 1.3 / versionCode 4，2026-11-09 打 tag 并发布 GitHub Release（沿用 v1.2 签名证书） |
-| v1.4（当前代码） | Studio Minimal 界面与交互全面重构：重构浅色纸白/深色暗房炭黑配色、排版与圆角体系；新增应用内 `theme_mode`（跟随系统/浅色/深色）与 `dynamic_color`（默认关闭）持久化，修复暗色冷启动闪白与 Edge-to-Edge 双留白；文生图/图像编辑改为画布优先 + 底部控制坞，新增可视化画幅比例与清晰度抽屉 `AspectRatioSizeSheet`、`ModelPickerSheet`、`GeneratingCanvasPlaceholder`，图像编辑支持长按对比原图与继续编辑；相册升级为真实画幅瀑布流 + 折叠搜索 + 底部悬浮多选坞，看图器重构为全屏纯黑画布与弹簧缩放，修复同款再生成/编辑回传；设置页重构为静态分组列表与行内 API Key 保存，拆分独立 `settings/models` 路由页；新增 `SizeOptionParserTest`（共 9 个测试类 / 65 用例）；版本号 1.4 / versionCode 5，2026-11-22 打 tag 并发布 GitHub Release（沿用 v1.2 签名证书） |
+| v1.4 | Studio Minimal 界面与交互全面重构：重构浅色纸白/深色暗房炭黑配色、排版与圆角体系；新增应用内 `theme_mode`（跟随系统/浅色/深色）与 `dynamic_color`（默认关闭）持久化，修复暗色冷启动闪白与 Edge-to-Edge 双留白；文生图/图像编辑改为画布优先 + 底部控制坞，新增可视化画幅比例与清晰度抽屉 `AspectRatioSizeSheet`、`ModelPickerSheet`、`GeneratingCanvasPlaceholder`，图像编辑支持长按对比原图与继续编辑；相册升级为真实画幅瀑布流 + 折叠搜索 + 底部悬浮多选坞，看图器重构为全屏纯黑画布与弹簧缩放，修复同款再生成/编辑回传；设置页重构为静态分组列表与行内 API Key 保存，拆分独立 `settings/models` 路由页；新增 `SizeOptionParserTest`（共 9 个测试类 / 65 用例）；版本号 1.4 / versionCode 5，2026-11-22 打 tag 并发布 GitHub Release（沿用 v1.2 签名证书） |
+| v1.5（当前代码） | 生成任务持久化与异步断点恢复：Room 升级到 version 2，新增 `generation_tasks` 表与 `GenerationTaskEntity` / `GenerationTaskDao` / `GenerationTaskStore`，编写 `MIGRATION_1_2` 并提交 `app/schemas/2.json`；新增 `AsyncImageProvider`（submit/query-task 契约与 `AsyncCapability` 检测）与 `GenerationTaskManager`（脱离 ViewModel 的轮询、启动恢复、取消与清理）；新增独立 `ui/tasks` 路由（任务列表 + 刷新恢复）；Sub2API 保存配置时探测异步能力并支持手动重测，生成路径只消费缓存结果；Agnes 与 DashScope qwen 同步路径保留历史并标记结果未知；新增 `GenerationTaskTest`（共 12 个测试类 / 91 用例）；版本号 1.5 / versionCode 6，2026-12-04 打 tag 并发布 GitHub Release（沿用 v1.2 签名证书） |

@@ -5,8 +5,8 @@ plugins {
 }
 
 // 版本号唯一来源：defaultConfig 与设置页显示的 BuildConfig.APP_VERSION 都从这里派生。
-val appVersionName = "1.4"
-val appVersionCode = 5
+val appVersionName = "1.5"
+val appVersionCode = 6
 
 android {
     namespace = "com.example.genbrush"

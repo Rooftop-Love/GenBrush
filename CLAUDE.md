@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Source of truth.** This file is authoritative for project structure, build setup and conventions. `README.md` (user-facing overview) and `docs/CODE_WIKI.md` (detailed code map) are derived from it — if they disagree, fix them to match this file. Current code state: **v1.4** (versionName `1.4`, versionCode `5`), tagged for GitHub Release `v1.4` on 2026-11-22; `v1.3` was released on 2026-11-09, `v1.2` on 2026-11-07.
+> **Source of truth.** This file is authoritative for project structure, build setup and conventions. `README.md` (user-facing overview) and `docs/CODE_WIKI.md` (detailed code map) are derived from it — if they disagree, fix them to match this file. Current code state: **v1.5** (versionName `1.5`, versionCode `6`), tagged for GitHub Release `v1.5` on 2026-12-04; `v1.4` was released on 2026-11-22, `v1.3` on 2026-11-09, `v1.2` on 2026-11-07.
 
 ## Project Overview
 
@@ -25,7 +25,7 @@ On Windows, use `gradlew.bat` instead of `./gradlew`. Requires **JDK 17+** and A
 
 Signing credentials are **never** stored in the repository. `app/build.gradle.kts` reads `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_PASSWORD` and `SIGNING_KEY_ALIAS` from Gradle properties (`-P` or `~/.gradle/gradle.properties`) or environment variables, and only creates the release signing config when `genbrush-release.jks` exists at the project root **and** a store password is present. Without them, debug and release builds still succeed and release produces `app-release-unsigned.apk`.
 
-`.github/workflows/release.yml` (triggered by `v*` tags) restores the keystore from secret `SIGNING_KEY_STORE_BASE64`, injects the password secrets as env vars, fails fast when required secrets are missing, then uploads the APK to a GitHub Release. `.github/workflows/android.yml` runs `assembleDebug` + `test` + `lintDebug` on push/PR and uploads the debug APK. The signing certificate was rotated on 2026-11-07 for v1.2, so v1.1 users cannot upgrade in place and must uninstall first. v1.3 and v1.4 reuse the v1.2 certificate, so v1.2/v1.3 users can upgrade in place.
+`.github/workflows/release.yml` (triggered by `v*` tags) restores the keystore from secret `SIGNING_KEY_STORE_BASE64`, injects the password secrets as env vars, fails fast when required secrets are missing, then uploads the APK to a GitHub Release. `.github/workflows/android.yml` runs `assembleDebug` + `test` + `lintDebug` on push/PR and uploads the debug APK. The signing certificate was rotated on 2026-11-07 for v1.2, so v1.1 users cannot upgrade in place and must uninstall first. v1.3, v1.4 and v1.5 reuse the v1.2 certificate, so v1.2+ users can upgrade in place.
 
 ## Tech Stack
 
@@ -36,7 +36,7 @@ Signing credentials are **never** stored in the repository. `app/build.gradle.kt
 - **Local storage**: Room 2.7.0 (KSP) + EncryptedSharedPreferences (`androidx.security:security-crypto` 1.1.0-alpha06)
 - **Build**: Gradle 9.4.1, AGP 9.2.1, KSP 2.3.6, Kotlin DSL, version catalog at `gradle/libs.versions.toml`
 - **SDK**: min 24, target/compile 36 (`compileSdk { release(36) { minorApiLevel = 1 } }`)
-- **Version**: 1.4 (versionCode 5); `appVersionName` / `appVersionCode` in `app/build.gradle.kts` are the single source, and `BuildConfig.APP_VERSION` is generated from them for the Settings About card
+- **Version**: 1.5 (versionCode 6); `appVersionName` / `appVersionCode` in `app/build.gradle.kts` are the single source, and `BuildConfig.APP_VERSION` is generated from them for the Settings About card
 
 ## Architecture
 

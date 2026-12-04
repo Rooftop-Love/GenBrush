@@ -19,6 +19,12 @@ AI 图像生成与编辑 Android 应用，基于 Jetpack Compose 构建。采用
 - **安全存储** — API Key 与偏好设置经 `EncryptedSharedPreferences`（AES-256）加密存储
 - **Material 3 / Studio Minimal** — 浅色纸白与深色暗房炭黑双主题（跟随系统 / 浅色 / 深色切换），支持 Android 12+ 可选动态取色（默认关闭）；中英双语，支持跟随系统
 
+## What's new in v1.5
+
+- **异步生图与断点恢复**：提交前把任务写入本地 Room 表（v2，含 `MIGRATION_1_2`），进程被杀也不会丢任务；重启后自动查询可恢复的异步任务并取回结果。
+- **独立的生成任务页**：集中查看排队中 / 进行中 / 已完成 / 已中断的任务，支持手动「刷新恢复」与取消，明确区分「异步 · 支持重启恢复」与「同步 · 中断后无法查询远端结果」。
+- **异步能力检测**：保存 Sub2API 配置时自动探测部署是否支持 `/async`，并可在设置页手动重新检测；正常生成只消费缓存结果，不再逐次试错回退。
+
 ## What's new in v1.4
 
 - **Studio Minimal 视觉重构**：全新浅色纸白 / 深色暗房炭黑配色与蓝紫微光点缀，支持应用内外观主题切换（跟随系统 / 浅色 / 深色）与可选动态壁纸取色，修复暗色冷启动闪白与双倍状态栏留白。
@@ -73,7 +79,7 @@ Windows 上使用 `gradlew.bat` 代替 `./gradlew`。Release 构建默认**不�
 - 本地：将 `genbrush-release.jks` 放到项目根目录（已被 `.gitignore` 忽略），在 `~/.gradle/gradle.properties` 中配置 `SIGNING_STORE_PASSWORD`、`SIGNING_KEY_PASSWORD`、`SIGNING_KEY_ALIAS`，或用 `-P` 参数传入。
 - CI：`.github/workflows/release.yml` 在推送 `v*` tag 时，从 GitHub Secrets 读取 `SIGNING_KEY_STORE_BASE64` 恢复 keystore，并注入上述三个密码环境变量；缺少必需 secret 时工作流直接失败，避免发布未签名包。
 
-> **升级提示**：v1.2 使用 2026-11-07 轮换后的新签名证书，与 v1.1 不同，v1.1 用户无法直接覆盖安装，需先卸载旧版再安装。v1.3 沿用同一证书，v1.2 用户可直接覆盖安装。
+> **升级提示**：v1.2 使用 2026-11-07 轮换后的新签名证书，与 v1.1 不同，v1.1 用户无法直接覆盖安装，需先卸载旧版再安装。v1.3 / v1.4 / v1.5 沿用同一证书，v1.2 及以上用户可直接覆盖安装。
 
 ## Tech Stack
 
@@ -87,7 +93,7 @@ Windows 上使用 `gradlew.bat` 代替 `./gradlew`。Release 构建默认**不�
 | 本地存储 | Room 2.7.0 + EncryptedSharedPreferences |
 | 构建 | Gradle 9.4.1（Kotlin DSL）+ AGP 9.2.1 + KSP 2.3.6 |
 | SDK | min 24 / target 36 / compile 36 |
-| 当前版本 | 1.3（versionCode 4，2026-11-09 发布） |
+| 当前版本 | 1.5（versionCode 6，2026-12-04 发布） |
 
 依赖版本集中在 `gradle/libs.versions.toml`，Compose 组件由 BOM 统一管理，不单独指定版本。
 
